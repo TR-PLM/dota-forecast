@@ -1,0 +1,280 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dotacast import backtest, config, demo, details, fixtures, forecast, ingest, publish
+from dotacast.model import fit, predict_map, series, usable
+from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
+from dotacast.ratings import FEATURES, Ratings, replay
+from dotacast.store import Store, load_lineups, load_maps
+
+ROOT = Path(__file__).parent.parent
+END = 1_797_000_000
+DAY = 86400
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    return config.load(ROOT / "config.toml")
+
+
+@pytest.fixture(scope="module")
+def league(tmp_path_factory, cfg):
+    st, truth, roster = demo.world(tmp_path_factory.mktemp("w") / "d.sqlite", days=700, teams=24, per_day=6)
+    maps = load_maps(st, cfg)
+    return st, maps, load_lineups(st, maps.match_id), truth
+
+
+# ---- the maths -----------------------------------------------------------------
+
+def test_series_probabilities():
+    assert series(.6, 1)[0] == pytest.approx(.6)
+    assert series(.6, 3)[0] == pytest.approx(.648)
+    assert series(.6, 5)[0] == pytest.approx(.68256)
+    assert series(.6, 2) == pytest.approx((.36, .48, .16))
+    assert sum(series(.37, 5)) == pytest.approx(1)
+
+
+def test_forecast_does_not_depend_on_team_order(league, cfg):
+    _, maps, lineups, _ = league
+    fc = forecast.Forecaster(maps, lineups, cfg)
+    a, b = [t for t in fc.ratings.teams if fc.ready(t)][:2]
+    assert fc.map_p(a, b) + fc.map_p(b, a) == pytest.approx(1)
+
+
+def test_beating_someone_raises_rating():
+    r = Ratings()
+    x, y = (1, 2, 3, 4, 5), (6, 7, 8, 9, 10)
+    r.update(0, 1, 2, 1, x, y)
+    assert r.teams[1].elo > 1500 > r.teams[2].elo
+    assert r.players[1].elo > 1500 > r.players[6].elo
+
+
+def test_rating_follows_players_to_a_new_team():
+    r = Ratings()
+    stars, others = (1, 2, 3, 4, 5), (6, 7, 8, 9, 10)
+    for i in range(40):
+        r.update(i, 1, 2, 1, stars, others)
+    assert r.team(99, stars).elo > 1600
+
+
+# ---- no look-ahead ---------------------------------------------------------------
+
+def test_features_ignore_the_future(league, cfg):
+    """Scramble every result after a cut-off: features up to it must not move."""
+    _, maps, lineups, _ = league
+    cut = int(maps.start_time.quantile(.6))
+    changed = maps.copy()
+    late = changed.start_time > cut
+    changed.loc[late, "radiant_win"] = 1 - changed.loc[late, "radiant_win"]
+    _, x = replay(maps, lineups, cfg["ratings"])
+    _, y = replay(changed, lineups, cfg["ratings"])
+    before = x.series_start <= cut
+    assert np.allclose(x.loc[before, FEATURES], y.loc[before, FEATURES])
+    assert not np.allclose(x.loc[~before, FEATURES], y.loc[~before, FEATURES])
+
+
+def test_later_maps_of_a_series_do_not_see_earlier_ones(league, cfg):
+    _, maps, lineups, _ = league
+    _, rows = replay(maps, lineups, cfg["ratings"])
+    for _, g in list(rows[rows.best_of == 5].groupby("series"))[:50]:
+        sign = np.where(g.radiant == g.radiant.iloc[0], 1, -1)
+        assert np.ptp(g.d_team * sign) < 1e-9
+
+
+# ---- does it work when the truth is known? ---------------------------------------
+
+def test_model_recovers_known_strengths(league, cfg):
+    _, maps, lineups, truth = league
+    c = {**cfg, "model": {**cfg["model"], "backtest_days": 240}}
+    report, pred = backtest.run(maps, lineups, c)
+    m = report["maps"]
+    oracle = backtest.scores(pred.won, pred.match_id.map(truth))["log_loss"]
+    assert oracle < m["logistic"]["log_loss"] < m["coin"]["log_loss"]
+    assert np.corrcoef(pred.logistic, pred.match_id.map(truth))[0, 1] > .75
+
+
+# ---- fetching --------------------------------------------------------------------
+
+class Reply:
+    def __init__(self, code, body):
+        self.status_code, self.body, self.text = code, body, json.dumps(body)
+
+    def json(self):
+        return self.body
+
+
+class Http:
+    def __init__(self, *replies):
+        self.replies, self.headers, self.calls = list(replies), {}, []
+
+    def get(self, url, **kw):
+        self.calls.append((url, kw))
+        return self.replies.pop(0)
+
+
+def client(*replies):
+    return OpenDota(key="", session=Http(*replies), sleep=lambda s: None)
+
+
+def test_client_errors():
+    assert client(Reply(503, {"error": "explorer is busy"}), Reply(200, {"rows": [1], "err": None})).sql("select 1") == [1]
+    with pytest.raises(QueryTimeout):
+        client(Reply(400, {"err": "error: canceling statement due to statement timeout"})).sql("x")
+    with pytest.raises(QuotaExhausted):
+        client(Reply(429, {"error": "daily api limit exceeded"})).sql("x")
+
+
+def test_key_never_appears_in_errors():
+    api = OpenDota(key="SECRET", session=Http(Reply(403, {"error": "no"})), sleep=lambda s: None)
+    with pytest.raises(RuntimeError) as e:
+        api.sql("select 1")
+    assert "SECRET" not in str(e.value)
+
+
+class FakeApi:
+    """Behaves like the real service over a small set of matches."""
+    def __init__(self, now, limit_days=None, quota=10 ** 9):
+        self.rows = [dict(match_id=i, start_time=now - i * DAY, duration=2000, radiant_win=True, radiant_team_id=1,
+                          dire_team_id=2, series_id=0, series_type=0, leagueid=1, radiant_score=1, dire_score=0)
+                     for i in range(1, 100)]
+        self.limit, self.quota, self.windows = limit_days, quota, 0
+
+    def sql(self, q):
+        import re
+        self.quota -= 1
+        if self.quota < 0:
+            raise QuotaExhausted("limit")
+        if "from teams" in q:
+            return [{"team_id": 1, "name": "One", "tag": "1"}, {"team_id": 2, "name": "Two", "tag": "2"}]
+        a, b = (int(re.search(p, q)[1]) for p in (r"start_time>=(\d+)", r"start_time<(\d+)"))
+        if self.limit and b - a > self.limit * DAY:
+            raise QueryTimeout("statement timeout")
+        self.windows += 1
+        got = [m for m in self.rows if a <= m["start_time"] < b]
+        if "purchase_log" in q:
+            return [{"match_id": m["match_id"], "player_slot": 0, "item": "blink", "t": 700} for m in got]
+        if "player_matches" in q:
+            return [{"match_id": m["match_id"], "player_slot": s, "account_id": s + 1} for m in got for s in (*range(5), *range(128, 133))]
+        return got
+
+    def leagues(self): return [{"leagueid": 1, "tier": "premium", "name": "L"}]
+    def items(self): return {"blink": {"dname": "Blink Dagger", "cost": 2250}, "branches": {"dname": "Iron Branch", "cost": 50},
+                             "x'; drop": {"dname": "Bad", "cost": 9000, "components": ["y"]}}
+    def heroes(self): return []
+    def pro_players(self): return []
+    def patches(self): return [{"name": "7.42", "date": "2026-11-18T21:28:07.019Z"}]
+
+
+def small(cfg):
+    return {**cfg, "data": {**cfg["data"], "history_days": 90}}
+
+
+def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg):
+    st, c = Store(tmp_path / "x.sqlite"), small(cfg)
+    assert ingest.run(FakeApi(END, quota=4), st, c, now=END, log=lambda *_: None) is False
+    part = st.one("SELECT COUNT(*) FROM matches")
+    assert 0 < part < 90
+    api = FakeApi(END, limit_days=4)
+    assert ingest.run(api, st, c, now=END, log=lambda *_: None) is True
+    full = st.one("SELECT COUNT(*) FROM matches")
+    assert full >= 90
+    assert st.one("SELECT COUNT(*) FROM player_matches") == full * 10
+    assert st.one("SELECT COUNT(*) FROM purchases") == full
+    assert [r[0] for r in st.db.execute("SELECT item FROM items")] == ["blink"]
+    again = FakeApi(END)
+    ingest.run(again, st, c, now=END, log=lambda *_: None)
+    assert st.one("SELECT COUNT(*) FROM matches") == full and again.windows <= 4
+
+
+def test_streamer_leagues_are_left_out(league):
+    st, maps, _, _ = league
+    st.upsert("matches", [dict(match_id=1, start_time=END, duration=9, radiant_win=1, radiant_team_id=100, dire_team_id=101,
+                               series_id=0, series_type=0, leagueid=3, radiant_score=0, dire_score=0)])
+    assert 1 not in set(load_maps(st, config.load(ROOT / "config.toml")).match_id)
+
+
+def test_single_match_reply_gives_the_same_columns():
+    p = {"player_slot": 0, "lh_t": list(range(30)), "gold_t": list(range(0, 3000, 100)), "buyback_log": [{"time": 9}],
+         "purchase_log": [{"time": 800, "key": "blink"}, {"time": 700, "key": "blink"}, {"time": 1, "key": "tango"}]}
+    row = ingest.rest_row(5, p)
+    assert (row["lh10"], row["gold10"], row["gold20"], row["buybacks"], row["dn10"]) == (10, 1000, 2000, 1, None)
+    assert ingest.rest_row(5, {"player_slot": 0})["buybacks"] is None          # unparsed is unknown, not zero
+    assert ingest.rest_purchases(5, p, {"blink"}) == [{"match_id": 5, "player_slot": 0, "item": "blink", "t": 700}]
+
+
+# ---- gameplay markers and items --------------------------------------------------
+
+def test_markers_and_items_agree_with_a_hand_count(league):
+    st, maps, _, _ = league
+    now = int(maps.start_time.max()) + DAY
+    pm = details.rows(st, maps, now, 120)
+    acc = int(pm.account_id.iloc[0])
+    mine = pm[pm.account_id == acc]
+    cells = dict(zip([m[0] for m in details.MARKERS], details.player_markers(pm, 20)[acc]))
+    assert cells["kda"][0] == round((mine.kills.sum() + mine.assists.sum()) / mine.deaths.sum(), 2)
+    assert cells["lh10"][0] == round(mine.lh10.mean())             # maps without a parsed replay are ignored
+    assert mine.lh10.isna().any()
+    assert np.allclose(pm.groupby("match_id").lead10.mean().dropna(), 0)   # one side's lead is the other's deficit
+    b = details.bought(st, pm)
+    hero = details.hero_builds(pm, b, {}, {i: 5000 for i in b.item.unique()}, 2200, 10)[0]
+    item = hero["items"][0]
+    x = b[(b.hero_id == hero["id"]) & (b.item == item[0])]
+    assert item[1] == len(x) and item[4] == round(x.t.median()) and item[6] == x.won.sum()
+
+
+# ---- fixtures, forecasts, grading ------------------------------------------------
+
+def test_name_matching():
+    assert fixtures.norm("Team Liquid") == fixtures.norm("liquid")
+    assert fixtures.norm("Team Esports")            # never collapses to nothing
+
+
+def test_pandascore_parsing():
+    match = {"id": 7, "status": "not_started", "begin_at": "2026-12-23T10:00:00Z", "number_of_games": 3,
+             "opponents": [{"type": "Team", "opponent": {"name": "A"}}, {"type": "Team", "opponent": {"name": "B"}}],
+             "league": {"name": "DreamLeague"}, "serie": {"full_name": "Season 30"}}
+    undecided = {**match, "id": 8, "opponents": match["opponents"][:1]}
+    got = fixtures.from_pandascore("t", Http(Reply(200, [match, undecided])))
+    assert [(f["fixture_id"], f["a"], f["b"], f["best_of"], f["event"]) for f in got] == [("ps-7", "A", "B", 3, "DreamLeague Season 30")]
+
+
+def test_log_is_append_only_and_late_forecasts_never_count(league, cfg, tmp_path):
+    st, maps, lineups, _ = league
+    now = int(maps.start_time.max()) - 5 * DAY
+    known = maps[maps.start_time + maps.duration <= now]
+    fc = forecast.Forecaster(known, lineups, cfg)
+    names = dict(st.db.execute("SELECT team_id, name FROM teams"))
+    later = maps[(maps.start_time > now + DAY) & (maps.series_type == 1)]
+    first = later.drop_duplicates("series_id").iloc[0]
+    fx = [{"fixture_id": "f1", "start": int(first.start_time), "a": names[first.radiant_team_id],
+           "b": names[first.dire_team_id], "best_of": 3, "event": "E"},
+          {"fixture_id": "f2", "start": int(first.start_time), "a": "Nobody Knows", "b": names[first.dire_team_id],
+           "best_of": 3, "event": "E"}]
+    path, resolve = tmp_path / "log.csv", fixtures.Resolver(st, tmp_path / "none", known, now)
+    fresh, skipped = forecast.issue(fc, fx, resolve, path, now)
+    assert len(fresh) == 1 and "not recognised" in skipped[0]["why"]
+    original = path.read_text()
+    assert forecast.issue(fc, fx, resolve, path, now + 60)[0] == []
+    assert forecast.issue(fc, fx, resolve, path, int(first.start_time) + 1)[0] == []
+    fx[0]["best_of"] = 5
+    forecast.issue(fc, fx, resolve, path, now + 120)
+    assert path.read_text().startswith(original)
+    log = forecast.read_log(path)
+    assert len(forecast.grade(log[:1], maps)) == 1
+    backdated = [{**log[0], "issued_at": int(first.start_time) + 30}]
+    assert forecast.grade(backdated, maps) == []
+
+
+def test_site_builds_and_blocks_bad_data(league, cfg, tmp_path):
+    st, maps, lineups, _ = league
+    st.upsert("players", [{"account_id": 1000, "name": "</script><img src=x>", "country_code": None}])
+    fc = forecast.Forecaster(maps, lineups, cfg)
+    now = fc.data_through + 60
+    data = publish.build(st, cfg, fc, maps, [], [], [], now, tmp_path / "public", inline=True)
+    assert "</script><img" not in (tmp_path / "public" / "index.html").read_text()
+    assert len(data["teams"]) == 24 and data["players"]
+    assert publish.problems(data, maps, now) == []
+    assert "days old" in publish.problems(data, maps, now + 30 * DAY)[0]
