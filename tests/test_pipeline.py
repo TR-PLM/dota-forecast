@@ -164,7 +164,8 @@ class FakeApi:
     def items(self): return {"blink": {"dname": "Blink Dagger", "cost": 2250}, "branches": {"dname": "Iron Branch", "cost": 50},
                              "x'; drop": {"dname": "Bad", "cost": 9000, "components": ["y"]}}
     def heroes(self): return []
-    def pro_players(self): return []
+    def pro_players(self): return [{"account_id": 1, "name": "Known"}]
+    def player(self, acc): return {"profile": {"personaname": f"steam{acc}"}}
     def patches(self): return [{"name": "7.42", "date": "2026-11-18T21:28:07.019Z"}]
 
 
@@ -172,7 +173,7 @@ def small(cfg):
     return {**cfg, "data": {**cfg["data"], "history_days": 90}}
 
 
-def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg):
+def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     st, c = Store(tmp_path / "x.sqlite"), small(cfg)
     assert ingest.run(FakeApi(END, quota=4), st, c, now=END, log=lambda *_: None) is False
     part = st.one("SELECT COUNT(*) FROM matches")
@@ -184,6 +185,9 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg):
     assert st.one("SELECT COUNT(*) FROM player_matches") == full * 10
     assert st.one("SELECT COUNT(*) FROM purchases") == full
     assert [r[0] for r in st.db.execute("SELECT item FROM items")] == ["blink"]
+    monkeypatch.setattr(ingest.time, "time", lambda: END)
+    ingest.pull_reference(api, st, lambda *_: None)
+    assert dict(st.db.execute("SELECT account_id, name FROM players WHERE account_id < 3")) == {1: "Known", 2: "steam2"}
     again = FakeApi(END)
     ingest.run(again, st, c, now=END, log=lambda *_: None)
     assert st.one("SELECT COUNT(*) FROM matches") == full and again.windows <= 4
