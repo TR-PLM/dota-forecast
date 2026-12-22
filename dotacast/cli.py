@@ -4,7 +4,7 @@ import datetime as dt
 import sys
 import time
 
-from . import backtest, config, demo, fixtures, forecast, ingest, publish
+from . import backtest, config, demo, fixtures, forecast, ingest, publish, signals
 from .opendota import OpenDota
 from .store import Store, load_lineups, load_maps
 
@@ -18,7 +18,7 @@ def load(cfg):
     maps = load_maps(store, cfg)
     if maps.empty:
         raise SystemExit("No matches stored yet. Run: python -m dotacast ingest")
-    return store, maps, load_lineups(store, maps.match_id)
+    return store, maps, load_lineups(store, maps.match_id), signals.facts(store, maps.match_id)
 
 
 def show(r):
@@ -27,6 +27,11 @@ def show(r):
         print(f"  {k:<9} log loss {s['log_loss']:.4f}   Brier {s['brier']:.4f}   accuracy {s['accuracy']:.1%}")
     g = r["gain_over_elo"]
     print(f"  {r['production']} saves {g['mean']:.4f} log loss over plain Elo (95% interval {g['low']:.4f} to {g['high']:.4f})")
+    m = r["gain_over_ratings"]
+    print(f"  the extra signals save {m['mean']:.4f} over ratings alone ({m['low']:.4f} to {m['high']:.4f})")
+    if r["draft"]:
+        d = r["draft"]
+        print(f"  knowing the draft saves a further {d['gain']['mean']:.4f} ({d['gain']['low']:.4f} to {d['gain']['high']:.4f}), accuracy {d['after']['accuracy']:.1%}")
     if g["low"] <= 0:
         print("  That interval includes zero: the model has not shown it beats plain Elo.")
 
@@ -38,29 +43,29 @@ def cmd_ingest(cfg, args):
 
 
 def cmd_status(cfg, args):
-    store, maps, lineups = load(cfg)
+    store, maps, lineups, seen = load(cfg)
     print(f"{len(maps)} usable maps, {when(maps.start_time.min())} to {when(maps.start_time.max())}")
     print(f"{len(lineups) / len(maps):.1%} have two full, identified lineups")
     print(maps.league.value_counts().head(15).to_string())
 
 
 def cmd_backtest(cfg, args):
-    _, maps, lineups = load(cfg)
-    show(backtest.run(maps, lineups, cfg, cfg["root"] / "reports" / "backtest.json")[0])
+    _, maps, lineups, seen = load(cfg)
+    show(backtest.run(maps, lineups, cfg, seen, cfg["root"] / "reports" / "backtest.json")[0])
 
 
 def cmd_tune(cfg, args):
-    _, maps, lineups = load(cfg)
+    _, maps, lineups, _ = load(cfg)
     loss, best = backtest.tune(maps, lineups, cfg)
     print(f"Saved k_team={best['k_team']}, k_player={best['k_player']} to data/params.json (log loss {loss:.4f})")
 
 
 def cmd_run(cfg, args):
-    store, maps, lineups = load(cfg)
+    store, maps, lineups, seen = load(cfg)
     if store.meta("demo"):
         raise SystemExit("This database holds demo data. Use the demo command, or delete it and ingest.")
     now, path = int(time.time()), config.resolve(cfg, cfg["publish"]["log"])
-    fc = forecast.Forecaster(maps, lineups, cfg)
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
     todo = fixtures.from_csv(cfg["root"] / "data" / "fixtures.csv")
     try:
         todo += fixtures.from_pandascore()
@@ -70,8 +75,8 @@ def cmd_run(cfg, args):
     stale = now - fc.data_through > 5 * publish.DAY
     fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
     log = forecast.read_log(path)
-    graded = forecast.grade(log, maps)
-    data = publish.build(store, cfg, fc, maps, log, graded, skipped, now, cfg["root"] / "public")
+    graded = forecast.grade(log, load_maps(store, cfg, every=True))
+    data = publish.build(store, cfg, fc, maps, seen, log, graded, skipped, now, cfg["root"] / "public")
     print(f"{len(fresh)} new forecasts, {len(skipped)} fixtures skipped, {len(graded)} graded")
     for s in skipped[:20]:
         print(f"  skipped {s['a']} v {s['b']}: {s['why']}")
@@ -92,8 +97,8 @@ def cmd_demo(cfg, args):
     end = 1_797_000_000
     store, _, _ = demo.world(root / "demo.sqlite", end=end)
     maps = load_maps(store, cfg)
-    lineups = load_lineups(store, maps.match_id)
-    show(backtest.run(maps, lineups, cfg, root / "reports" / "backtest.json")[0])
+    lineups, seen = load_lineups(store, maps.match_id), signals.facts(store, maps.match_id)
+    show(backtest.run(maps, lineups, cfg, seen, root / "reports" / "backtest.json")[0])
     names = dict(store.db.execute("SELECT team_id, name FROM teams"))
     from .ratings import add_series
     first = add_series(maps).drop_duplicates("series")
@@ -104,11 +109,11 @@ def cmd_demo(cfg, args):
         nxt = first[(first.start_time > now) & (first.start_time <= now + 2 * publish.DAY)]
         todo = [{"fixture_id": f"demo-{r.series}", "start": int(r.start_time), "a": names[r.radiant_team_id],
                  "b": names[r.dire_team_id], "best_of": int(r.best_of), "event": r.league} for r in nxt.itertuples()]
-        fc = forecast.Forecaster(known, lineups, cfg)
+        fc = forecast.Forecaster(known, lineups, cfg, seen)
         forecast.issue(fc, todo, fixtures.Resolver(store, root / "none", known, now), root / "log.csv", now)
     log = forecast.read_log(root / "log.csv")
     graded = forecast.grade(log, known)
-    data = publish.build(store, cfg, fc, known, log, graded, [], now, root / "public", inline=True)
+    data = publish.build(store, cfg, fc, known, seen, log, graded, [], now, root / "public", inline=True)
     print(f"{len(graded)} graded, {len(data['upcoming'])} upcoming. Open demo/public/index.html")
 
 

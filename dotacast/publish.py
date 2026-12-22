@@ -7,8 +7,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import details
+from . import details, scenarios
 from .backtest import calibration
+from .model import COLS
 
 DAY = 86400
 
@@ -110,6 +111,34 @@ def hero_tables(store, maps, cfg, now):
     return out
 
 
+def scenario_data(store, fc, maps, seen, ids, people, cfg, now):
+    """Everything the Scenarios tab computes with, plus one playbook per team."""
+    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
+    s = scenarios.load_scenes(store, maps, fc.prior)
+    out = {"live": scenarios.live_model(s) if len(s) else None, "league": None, "draft": None,
+           "familiarity": scenarios.familiarity(maps, seen, fc.prior)}
+    out["league"], books = scenarios.playbooks(s, now, cfg["publish"]["player_window_days"])
+    if fc.draft_model is not None and len(ids) > 1:
+        scale, line = fc.draft_model[0].scale_, fc.draft_model[1]
+        w, cols = line.coef_[0] / scale, COLS["draft"]
+        n = len(COLS["logistic"])
+        z = (fc.inputs([(a, b) for a in ids for b in ids], cols[:n]) @ w[:n]).reshape(len(ids), len(ids))
+        sig = fc.signals
+
+        def pairs(tally):
+            return {f"{i}_{j}": round(tally((i, j)), 3) for (i, j), (_, k) in tally.v.items() if k >= 5 and abs(tally((i, j))) >= .005}
+        out["draft"] = {
+            "b": round(float(line.intercept_[0]), 4), "w": {c: round(float(v), 4) for c, v in zip(cols[n:], w[n:])},
+            "z": np.round(z, 3).tolist(), "heroes": heroes, "meta": {h: round(sig.meta((h, fc.patch)), 3) for h in heroes},
+            "versus": pairs(sig.versus), "with": pairs(sig.together),
+            "lineups": [[[p, people.get(p, str(p)), {h: [k, round(sig.skill((p, h)), 3)] for h, k in sig.heroes[p].items()}]
+                         for p in fc.ratings.teams[t].lineup] for t in ids]}
+    for t, book in books.items():
+        if fc.ready(t):
+            book["comfort"] = scenarios.comfort(fc.ratings.teams[t].lineup, sig if out["draft"] else fc.signals, heroes, people)
+    return out, books
+
+
 def track_record(graded):
     if not graded:
         return {"n": 0, "rows": [], "calibration": []}
@@ -125,7 +154,7 @@ def track_record(graded):
             "rows": sorted(graded, key=lambda g: -g["began"])[:300]}
 
 
-def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items")):
+def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items", "playbook")):
     if rows:
         cols = [k for k in rows[0] if k not in drop]
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -134,7 +163,7 @@ def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items
             w.writerows(rows)
 
 
-def build(store, cfg, fc, maps, log, graded, skipped, now, out, inline=False):
+def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=False):
     c, out = cfg["publish"], Path(out)
     names = dict(store.db.execute("SELECT team_id, name FROM teams WHERE name IS NOT NULL AND name != ''"))
     people = dict(store.db.execute("SELECT account_id, name FROM players WHERE name IS NOT NULL AND name != ''"))
@@ -146,11 +175,14 @@ def build(store, cfg, fc, maps, log, graded, skipped, now, out, inline=False):
         latest[r["fixture_id"]] = r
     upcoming = sorted((r for r in latest.values() if r["start"] > now), key=lambda r: r["start"])
     ids = [t["id"] for t in teams[:c["matchup_teams"]]]
+    extra, books = scenario_data(store, fc, maps, seen, ids, people, cfg, now)
+    for t in teams:
+        t["playbook"] = books.get(t["id"])
     report = cfg["root"] / "reports" / "backtest.json"
     data = {"title": c["title"], "demo": bool(store.meta("demo")), "generated": now, "data_through": fc.data_through,
             "model": fc.version, "maps_rated": len(maps), "teams": teams,
             "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
-            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "heroes": hero_tables(store, maps, cfg, now),
+            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "heroes": hero_tables(store, maps, cfg, now),
             "upcoming": upcoming, "skipped": skipped, "track": track_record(graded),
             "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
             "backtest": json.loads(report.read_text()) if report.exists() else None}

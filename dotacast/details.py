@@ -179,7 +179,8 @@ def hero_builds(pm, b, names, costs, major, min_maps):
                 if len(f) >= 15 and len(s) >= 15:
                     gap = [round(100 * (f.mean() - s.mean())), round(196 * np.sqrt(f.var() / len(f) + s.var() / len(s)))]
             q = x.t.quantile([.25, .5, .75])
-            items.append([names.get(item, item), len(x), round(100 * len(x) / len(seen)), *[round(v) for v in q], int(x.won.sum()), gap])
+            items.append([names.get(item, item), len(x), round(100 * len(x) / len(seen)), *[round(v) for v in q], int(x.won.sum()), gap,
+                          *[round(v.t.median()) if len(v) >= 8 else None for v in (x[x.lead10 > 0], x[x.lead10 < 0])]])
         items.sort(key=lambda i: -i[1])
         steps = h[(h.item.map(costs).fillna(0) >= major) & ~h.item.isin(BOOTS)].sort_values("t")
         orders = {}

@@ -3,6 +3,8 @@
 Because the true win chances are known, tests can check that the ratings recover
 them. Nothing here says anything about how well real Dota 2 can be predicted.
 """
+import json
+
 import numpy as np
 
 from .store import Store
@@ -34,7 +36,7 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                           {"leagueid": 2, "tier": "professional", "name": "Demo Circuit"},
                           {"leagueid": 3, "tier": "professional", "name": "Demo Streamers League"}])
     st.upsert("patches", [{"patch": f"D.{i + 1}", "start_time": start + i * 200 * DAY} for i in range(5)])
-    matches, players, buys, truth, mid, sid = [], [], [], {}, 10_000, 500
+    matches, players, buys, scenes, truth, mid, sid = [], [], [], [], {}, 10_000, 500
     for d in range(days):
         for p in pid:
             skill[p] += rng.normal(0, .015) - .0004 * skill[p]
@@ -57,6 +59,16 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                 matches.append(dict(match_id=mid, start_time=when, duration=dur, radiant_win=win, radiant_team_id=rad,
                                     dire_team_id=dire, series_id=sid, series_type=stype, leagueid=int(rng.choice([1, 2, 2])),
                                     radiant_score=0, dire_score=0))
+                if mid % 10:
+                    mins, drift = dur // 60, (180 if win else -180)
+                    gold = np.cumsum(rng.normal(drift, 900, mins + 1)).astype(int)
+                    gold[0] = 0
+                    ev = [[int(t), k + ("r" if rng.random() < (.7 if win else .3) else "d")] for t, k in
+                          ((rng.normal(800, 120), "tower1"), (rng.normal(1250, 200), "R"), (rng.normal(1500, 200), "T"),
+                           (rng.normal(1700, 200), "tower2"), (rng.normal(2100, 200), "melee")) if 0 < t < dur]
+                    count = {k: json.dumps(rng.poisson(r, dur // 300 + 1).tolist()) for k, r in
+                             (("kills_r", 4), ("kills_d", 4), ("smokes_r", 1.2), ("smokes_d", 1.2))}
+                    scenes.append(dict(match_id=mid, gold=json.dumps(gold.tolist()), events=json.dumps(sorted(ev)), **count))
                 for base, team, w in ((0, rad, win), (128, dire, not win)):
                     for pos, p in enumerate(roster[team]):
                         q = skill[p] * .15 + .12 * w + rng.normal(0, .12)
@@ -85,5 +97,6 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
     st.upsert("matches", matches)
     st.upsert("player_matches", players)
     st.upsert("purchases", buys)
+    st.upsert("scenes", scenes)
     st.meta("demo", 1)
     return st, truth, roster

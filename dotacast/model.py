@@ -9,24 +9,36 @@ from sklearn.preprocessing import StandardScaler
 
 from .ratings import FEATURES
 
+# Chosen on matches from before the backtest year: each helped there. Left out because they did not:
+# maps on the current patch, form on the patch, days of rest, recent workload and team-hero results.
+SIGNALS = ["s_lead10", "s_lead20", "s_close", "s_pool"]
+DRAFTED = ["h_exp", "h_skill", "h_meta", "h_versus", "h_with"]
+COLS = {"ratings": FEATURES, "logistic": FEATURES + SIGNALS, "boosting": FEATURES + SIGNALS,
+        "draft": FEATURES + SIGNALS + DRAFTED}
+
 
 def fit(rows, kind="logistic"):
     """Rows are oriented Radiant minus Dire, so the intercept is the Radiant advantage."""
-    if kind == "logistic":
+    if kind != "boosting":
         # with_mean=False keeps "two identical teams" at zero
         m = make_pipeline(StandardScaler(with_mean=False), LogisticRegression(C=0.5, max_iter=1000))
-    elif kind == "boosting":
+    else:
         m = HistGradientBoostingClassifier(max_depth=3, learning_rate=0.05, max_iter=150,
                                            min_samples_leaf=100, l2_regularization=5.0, random_state=0)
-    else:
-        raise ValueError(f"unknown model {kind!r}")
-    return m.fit(rows[FEATURES].to_numpy(float), rows.won.to_numpy(int))
+    if kind == "draft":
+        rows = rows.dropna(subset=DRAFTED)
+    return m.fit(rows[COLS[kind]].to_numpy(float), rows.won.to_numpy(int))
 
 
-def predict_map(model, rows):
+def predict_map(model, rows, kind="logistic"):
     """P(A wins a map) with sides unknown: the average of A on Radiant and A on Dire."""
-    x = np.asarray(rows[FEATURES] if hasattr(rows, "columns") else rows, float)
-    return (model.predict_proba(x)[:, 1] + 1 - model.predict_proba(-x)[:, 1]) / 2
+    x = np.asarray(rows[COLS[kind]] if hasattr(rows, "columns") else rows, float)
+    known = ~np.isnan(x).any(axis=1)              # maps without a recorded draft get no draft forecast
+    out = np.full(len(x), np.nan)
+    if known.any():
+        x = x[known]
+        out[known] = (model.predict_proba(x)[:, 1] + 1 - model.predict_proba(-x)[:, 1]) / 2
+    return out
 
 
 def series(p, best_of):

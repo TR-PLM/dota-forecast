@@ -37,6 +37,9 @@ main.wrap{padding-top:26px;padding-bottom:60px}section[hidden]{display:none}
 .tools{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
 .tools label{display:grid;gap:3px;font-size:.94rem;color:var(--ink2)}
 input,select{background:var(--surface);border:1px solid var(--ink2);padding:8px 10px;color:var(--ink);min-width:0;max-width:100%}
+.step{background:var(--surface);margin-bottom:8px;padding:0 16px}.step summary{cursor:pointer;padding:12px 0;font-weight:600}.step[open]{padding-bottom:12px}
+.step input,.step select{background:var(--bg)}.step input[type=number]{width:110px}.wide{flex:1 1 240px}input[type=range]{accent-color:var(--fav);padding:8px 0;border:0;background:none!important;width:100%}
+.draft{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}fieldset{border:0;padding:0;margin:0;min-width:0}legend{font-weight:600;padding:0;margin-bottom:6px}.draft label{display:grid;grid-template-columns:minmax(0,1fr) 160px;gap:10px;align-items:center;margin-bottom:6px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto;background:var(--surface)}
 table{border-collapse:collapse;width:100%}
 th,td{padding:8px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -49,7 +52,7 @@ dialog::backdrop{background:rgba(8,20,17,.6)}
 .bar{display:inline-block;width:72px;height:8px;background:var(--dog);vertical-align:middle;margin-right:8px}.bar i{display:block;height:100%;background:var(--fav)}
 .close{float:right;background:none;border:1px solid var(--ink2);padding:5px 12px;cursor:pointer}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--ink2);font-size:13px;font-family:inherit}
-@media (max-width:560px){svg text{font-size:20px}}
+@media (max-width:560px){svg text{font-size:20px}th,td{padding:8px 7px!important}th,.t{white-space:normal!important}dialog{padding:16px!important}dialog td{white-space:normal!important}}
 .tip{position:relative;min-height:1.5em;color:var(--ink2);font-size:.94rem}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:16px 0}
 .facts b{display:block;font-size:1.5rem;font-weight:600;line-height:1.2}
@@ -98,26 +101,89 @@ function forecasts(el){
   if(D.skipped.length)h+=`<h3>Fixtures without a forecast</h3><ul>${D.skipped.map(s=>`<li>${esc(s.a)} v ${esc(s.b)}: ${esc(s.why)}</li>`).join("")}</ul>`;
   el.innerHTML=h;
 }
-function seriesP(p,n){
-  if(n===2)return[p*p,2*p*(1-p),(1-p)**2];
-  const need=(n>>1)+1;let a=0,c=1;
-  for(let k=0;k<need;k++){a+=c*p**need*(1-p)**k;c=c*(need+k)/(k+1)}
-  return[a,0,1-a];
+const sig=x=>1/(1+Math.exp(-x)),logit=p=>Math.log(p/(1-p));
+// both teams' sides are unknown, so average the chance on Radiant and on Dire
+const neutral=(z,b)=>(sig(z+b)+sig(z-b))/2;
+function draftChance(a,b,ha,hb){
+  const T=D.scenarios.draft,side=(t,h)=>{let exp=0,skill=0,meta=0,pair=0;
+    h.forEach((x,i)=>{const[n,k]=T.lineups[t][i][2][x]||[0,0];exp+=Math.log1p(n)/5;skill+=k;meta+=T.meta[x]||0;
+      for(let j=i+1;j<5;j++){const y=h[j];pair+=T.with[Math.min(x,y)+"_"+Math.max(x,y)]||0}});return[exp,skill,meta,pair]};
+  const x=side(a,ha),y=side(b,hb);let vs=0;
+  for(const i of ha)for(const j of hb)vs+=i<j?T.versus[i+"_"+j]||0:-(T.versus[j+"_"+i]||0);
+  return neutral(T.z[a][b]+T.w.h_exp*(x[0]-y[0])+T.w.h_skill*(x[1]-y[1])+T.w.h_meta*(x[2]-y[2])+T.w.h_with*(x[3]-y[3])+T.w.h_versus*vs,T.b);
+}
+function liveChance(p,m,lead,swing,rax,aegis){
+  const w=m.w;return neutral(w[0]*lead+w[1]*swing+w[2]*rax+w[3]*aegis+w[4]*logit(Math.min(.98,Math.max(.02,p))),m.b);
 }
 function matchup(el){
-  const M=D.matchup,nm=Object.fromEntries(D.teams.map(t=>[t.id,t.name]));
-  if(M.ids.length<2){el.innerHTML="<h2>Any matchup</h2><p>Not enough active teams yet.</p>";return}
+  const M=D.matchup,nm=Object.fromEntries(D.teams.map(t=>[t.id,t.name])),X=D.scenarios,T=X.draft,L=X.live&&X.live.minutes.length?X.live.minutes:null;
+  if(M.ids.length<2){el.innerHTML="<h2>Scenarios</h2><p>Not enough active teams yet.</p>";return}
   const order=M.ids.map((id,i)=>[nm[id],i]).sort((x,y)=>x[0].localeCompare(y[0]));
   const opts=k=>order.map(([n,i])=>`<option value="${i}" ${i===k?"selected":""}>${esc(n)}</option>`).join("");
-  el.innerHTML=`<h2>Any matchup</h2><p class="quiet">Pick two teams for a hypothetical series with their latest lineups.</p>
+  el.innerHTML=`<h2>Scenarios</h2><p class="quiet">Pick two teams, then add a draft or a point in the game to see how the odds move.</p>
   <div class="tools"><label>First team<select id="ma">${opts(0)}</select></label><label>Second team<select id="mb">${opts(1)}</select></label>
-  <label>Format<select id="mn"><option value="1">Best of 1</option><option value="2">Best of 2</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select></label></div><div id="mo" aria-live="polite"></div>`;
+  <label>Format<select id="mn"><option value="1">Best of 1</option><option value="2">Best of 2</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select></label></div>
+  <div id="mo" aria-live="polite"></div>
+  ${L?`<details class="step"><summary>Add a point in the game</summary><div class="tools">
+   <label>Minute<select id="gm"><option value="">Before the game</option>${L.map((m,i)=>`<option value="${i}">${m.minute} minutes</option>`).join("")}</select></label>
+   <label class="wide"><span id="gll">Gold lead</span><input id="gl" type="range" min="-30" max="30" step="0.5" value="0"></label>
+   <label class="wide"><span id="gtl">Change in the last 5 minutes</span><input id="gt" type="range" min="-15" max="15" step="0.5" value="0"></label>
+   <label>Barracks lead<input id="gr" type="number" min="-6" max="6" value="0"></label>
+   <label>Aegis<select id="gs"><option value="0">Nobody</option><option value="1">First team</option><option value="-1">Second team</option></select></label></div>
+   <p class="quiet">Leads are the first team's. Use a minus number when they are behind. Tower and Roshan counts are not asked for, because the gold lead already reflects them.</p></details>`:""}
+  ${T?`<details class="step"><summary>Add the draft</summary><p class="quiet" id="dn"></p><div id="dr" class="draft"></div></details>`:""}
+  ${L?`<h3>Breakpoints: how big a lead has to be</h3><p class="quiet">Gold lead that has won 60%, 75% and 90% of maps at each point, between any two teams. The last column shows maps turned around from 5,000 gold or more behind.</p>
+  ${block("Breakpoints",`<table><tr><th class="t">Minute</th><th>60%</th><th>75%</th><th>90%</th><th>Turned around from 5k behind</th></tr>${L.map(m=>`<tr><td class="t">${m.minute}</td>${m.breaks.map(b=>`<td>${b.toFixed(1)}k</td>`).join("")}<td>${m.comeback[1]>=20?`${pct(m.comeback[0]/m.comeback[1])} of ${m.comeback[1].toLocaleString("en-GB")}`:"too few"}</td></tr>`).join("")}</table>`)}`:""}
+  ${X.league?`<h3>Match length</h3><p class="quiet">How teams given at least 60% before the map did, by how long it lasted. A length is only known afterwards, so this describes maps rather than predicting them.</p>
+  ${block("Match length",`<table><tr><th class="t">Length</th><th>Maps</th><th>Expected</th><th>Favourite won</th></tr>${X.league.favourites.map((f,i)=>f[0]?`<tr><td class="t">${LEN[i]}</td><td>${f[0]}</td><td>${f[2]}%</td><td>${pct(f[1]/f[0])}</td></tr>`:"").join("")}</table>`)}`:""}
+  ${X.familiarity.length?`<h3>Knowing the hero</h3><p class="quiet">Win rate against expectation, by how many professional maps the player already had on that hero. Established players only. If the margin is larger than the difference, treat it as no difference.</p>
+  ${block("Hero familiarity",`<table><tr><th class="t">Earlier maps on the hero</th><th>Picks</th><th>Win rate against expectation</th></tr>${X.familiarity.map(f=>`<tr><td class="t">${f.to==null?f.from+" or more":f.from===f.to?"None":f.from+" to "+f.to}</td><td>${f.n.toLocaleString("en-GB")}</td><td>${pts(f.edge)} \u00b1${f.margin} pts</td></tr>`).join("")}</table>`)}`:""}`;
+  const heroOpts=()=>`<option value="">Hero</option>`+Object.entries(T.heroes).sort((x,y)=>x[1].localeCompare(y[1])).map(([i,n])=>`<option value="${i}">${esc(n)}</option>`).join("");
+  const drafts=()=>{if(!T)return;const o=heroOpts();$("#dr").innerHTML=["#ma","#mb"].map((s,k)=>`<fieldset><legend>${esc(nm[M.ids[+$(s).value]])}</legend>${T.lineups[+$(s).value].map((p,i)=>`<label>${esc(p[1])}<select data-s="${k}" data-i="${i}">${o}</select></label>`).join("")}</fieldset>`).join("");
+    el.querySelectorAll("#dr select").forEach(s=>s.onchange=draw)};
   const draw=()=>{const a=+$("#ma").value,b=+$("#mb").value,n=+$("#mn").value;
     if(a===b){$("#mo").innerHTML="<p>Choose two different teams.</p>";return}
-    const p=M.p[a][b],[x,d,y]=seriesP(p,n),A=nm[M.ids[a]],B=nm[M.ids[b]];
+    const A=nm[M.ids[a]],B=nm[M.ids[b]],before=M.p[a][b];let p0=before,notes=[];
+    if(T){const h=[0,1].map(k=>[...el.querySelectorAll(`#dr select[data-s="${k}"]`)].map(s=>+s.value)),all=h.flat(),set=all.filter(Boolean);
+      const dup=new Set(set).size!==set.length,full=set.length===10&&!dup;
+      $("#dn").textContent=dup?"Each hero can only be picked once.":full?"All ten heroes are included in the odds.":`Pick all ten heroes to include the draft. ${set.length} of 10 chosen.`;
+      if(full){p0=draftChance(a,b,h[0],h[1]);notes.push(`Draft moved the map from ${chance(before)} to ${chance(p0)} for ${A}`)}}
+    let p=p0,m=null;
+    if(L){m=L[$("#gm").value]||null;const lead=+$("#gl").value;$("#gll").textContent=`Gold lead: ${lead>0?"+":lead<0?"\u2212":""}${Math.abs(lead).toFixed(1)}k`;const sw=+$("#gt").value;$("#gtl").textContent=`Change in the last 5 minutes: ${sw>0?"+":sw<0?"\u2212":""}${Math.abs(sw).toFixed(1)}k`;
+      if(m){p=liveChance(p0,m,lead,sw,+$("#gr").value,+$("#gs").value);notes.push(`At ${m.minute} minutes the map is ${chance(p)} for ${A}`);
+        if(Math.abs(lead)>m.spread)notes.push(`Leads this big are rare at ${m.minute} minutes, so treat this as a rough guide`)}}
+    // this map at p, any later maps at the usual pre-draft chance
+    let x,d,y;if(n===2){x=p*before;y=(1-p)*(1-before);d=1-x-y}else{const need=(n>>1)+1;x=p*race(before,need-1,need)+(1-p)*race(before,need,need-1);d=0;y=1-x}
     $("#mo").innerHTML=`<article class="match"><div class="sides"><span class="name">${esc(A)}</span><span class="name">${esc(B)}</span></div>${river(x,d,y,`${A} ${chance(x)}, ${B} ${chance(y)}`)}
-    <div class="meta">${d?`<span>1-1 draw ${chance(d)}</span>`:""}<span>Single map ${chance(p)} for ${esc(A)}</span></div></article>`};
-  el.querySelectorAll("select").forEach(s=>s.onchange=draw);draw();
+    <div class="meta">${n>1?`<span>Chance of the series${m||p0!==before?", taking this as map one":""}</span>`:"<span>Chance of the map</span>"}${d?`<span>1-1 draw ${chance(d)}</span>`:""}${notes.length?notes.map(t=>`<span>${esc(t)}</span>`).join(""):`<span>Single map ${chance(p)} for ${esc(A)}</span>`}</div></article>`};
+  ["#ma","#mb"].forEach(s=>$(s).onchange=()=>{drafts();draw()});$("#mn").onchange=draw;
+  if(L)["#gm","#gl","#gt","#gr","#gs"].forEach(s=>$(s).oninput=draw);
+  drafts();draw();
+}
+// chance of winning x more maps before the other side wins y more
+function race(p,x,y){if(x<=0)return 1;if(y<=0)return 0;return p*race(p,x-1,y)+(1-p)*race(p,x,y-1)}
+const LEN=["Under 30 min","30 to 40 min","40 to 50 min","Over 50 min"],pts=v=>(v>0?"+":v<0?"\u2212":"")+Math.abs(v);
+function windowChart(v,usual,label){
+  const W=600,H=180,B0=140,top=Math.max(...v.map(x=>x||0),...usual.map(x=>x||0))*1.15||1,step=W/8,y=n=>B0-(B0-22)*n/top;
+  return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}: ${v.map((x,i)=>x==null?"":`${i*5} to ${i*5+5} minutes ${x}, usual ${usual[i]}`).filter(Boolean).join("; ")}">
+  <line x1="0" x2="${W}" y1="${B0}" y2="${B0}" stroke="var(--line)"/>${v.map((x,i)=>x==null?"":`<g><title>${i*5} to ${i*5+5} minutes: ${x}, all teams ${usual[i]}</title><path d="M${i*step+17} ${B0}V${y(x)+4}q0-4 4-4h${step-42}q4 0 4 4V${B0}z" fill="var(--fav)"/>
+  ${usual[i]==null?"":`<line x1="${i*step+8}" x2="${(i+1)*step-8}" y1="${y(usual[i])}" y2="${y(usual[i])}" stroke="var(--ink)" stroke-width="2.5"/>`}<text x="${(i+.5)*step}" y="${Math.min(y(x),y(usual[i]??0))-7}" text-anchor="middle">${x.toFixed(1)}</text></g>`).join("")}
+  ${v.map((_,i)=>`<text x="${(i+.5)*step}" y="${B0+20}" text-anchor="middle">${i*5}-${i*5+5}</text>`).join("")}</svg>`;
+}
+function playbook(b){
+  if(!b||!D.scenarios.league)return"";
+  const U=D.scenarios.league,of=v=>v[1]?`${pct(v[0]/v[1])} of ${v[1]}`:"none",c=(n,a,u)=>a==null?"":`<tr><td class="t">${n}</td><td>${a}</td><td>${u??""}</td></tr>`,w=b.busiest;
+  return`<h3>When they fight</h3><p class="quiet">Kills per map in each five-minute window. The line marks the average team.${w&&w[0]>=.25?` They stand out most from ${w[1]*5} to ${w[1]*5+5} minutes, with ${w[0].toFixed(1)} more kills than usual.`:" No window stands out from other teams."}</p>${windowChart(b.kills,U.kills,"Kills")}
+  <h3>When they buy smokes</h3><p class="quiet">Smokes of Deceit bought per map, a sign of when they look to gank or contest. The line marks the average team.</p>${windowChart(b.smokes,U.smokes,"Smokes")}
+  <h3>Objectives and closing</h3>${block("Objectives",`<table><tr><th class="t"></th><th>This team</th><th>Average team</th></tr>
+  ${c("First Roshan, usual time",b.roshan&&`${time(b.roshan[1])} (${time(b.roshan[0])} to ${time(b.roshan[2])})`,U.roshan&&time(U.roshan[1]))}
+  ${c("Takes the first Roshan",b.rosh_first!=null?b.rosh_first+"%":null,"50%")}${c("Roshans per map",b.rosh_n,U.rosh_n)}
+  ${c("Won after taking it",of(b.won_after_rosh),of(U.won_after_rosh))}${c("Won after losing it",of(b.won_without_rosh),of(U.won_without_rosh))}
+  ${c("First tower falls",b.tower_t!=null?time(b.tower_t):null,U.tower_t!=null?time(U.tower_t):"")}${c("Takes the first tower",b.tower_first!=null?b.tower_first+"%":null,"50%")}
+  ${c("Takes the first Tormentor",b.torm_first!=null?b.torm_first+"%":null,"50%")}
+  ${c("Won when 3k ahead at 20 min",of(b.closed),of(U.closed))}${c("Won when 3k behind at 20 min",of(b.rescued),of(U.rescued))}</table>`)}
+  <h3>Results by match length</h3>${block("Match length",`<table><tr><th class="t">Length</th><th>Won</th><th>Against expectation</th></tr>${b.length.map((x,i)=>x[0]?`<tr><td class="t">${LEN[i]}</td><td>${pct(x[1]/x[0])} of ${x[0]}</td><td>${x[2]==null?"too few":pts(x[2])+" pts"}</td></tr>`:"").join("")}</table>`)}
+  ${b.comfort&&b.comfort.length?`<h3>Heroes they know best</h3><p class="quiet">Professional maps by the current five. The last column is win rate beyond what their ratings predict, pulled toward zero for small samples.</p>${block("Comfort heroes",`<table><tr><th class="t">Hero</th><th class="t">Player</th><th>Maps</th><th>Beyond expectation</th></tr>${b.comfort.map(x=>`<tr><td class="t">${esc(x[0])}</td><td class="t">${esc(x[1])}</td><td>${x[2]}</td><td>${pts(x[3])} pts</td></tr>`).join("")}</table>`)}`:""}`;
 }
 function table(el,cols,rows,open,start){
   let key=start,desc=true,q="",limit=50;
@@ -179,7 +245,7 @@ function wire(h){
   s.onpointerleave=()=>{$("#hair").setAttribute("visibility","hidden");$("#tip").textContent=""};
 }
 function show(name,body,h){const b=$("#box");b.innerHTML=`<button class="close" autofocus>Close</button><h2 id="boxname">${esc(name)}</h2>${body}`;$(".close",b).onclick=()=>b.close();b.onclick=e=>{if(e.target===b)b.close()};b.showModal();wire(h)}
-const teamBox=t=>show(t.name,`<p class="quiet">Last played ${short(t.last)}. ${t.total.toLocaleString("en-GB")} rated maps in all.</p><h3>Latest lineup</h3><p>${t.lineup.map(esc).join(", ")}</p><h3>Team rating</h3>${line(t.history)}<h3>How they play</h3><p class="quiet">Last ${D.player_days} days.</p>${t.markers.length?block("Team markers",`<table>${t.markers.filter(m=>m[1]!=null).map(m=>`<tr><td class="t">${m[0]}</td><td>${m[1].toLocaleString("en-GB")}${m[2]}</td></tr>`).join("")}</table>`):"<p>Not enough maps yet.</p>"}`,t.history);
+const teamBox=t=>show(t.name,`<p class="quiet">Last played ${short(t.last)}. ${t.total.toLocaleString("en-GB")} rated maps in all.</p><h3>Latest lineup</h3><p>${t.lineup.map(esc).join(", ")}</p><h3>Team rating</h3>${line(t.history)}<h3>How they play</h3><p class="quiet">Last ${D.player_days} days.</p>${t.markers.length?block("Team markers",`<table>${t.markers.filter(m=>m[1]!=null).map(m=>`<tr><td class="t">${m[0]}</td><td>${m[1].toLocaleString("en-GB")}${m[2]}</td></tr>`).join("")}</table>`):"<p>Not enough maps yet.</p>"}${playbook(t.playbook)}`,t.history);
 const playerBox=p=>show(p.name,`<p class="quiet">${esc(p.team)}. Last played ${short(p.last)}.</p><h3>Rating</h3>${line(p.history)}<h3>Gameplay markers</h3>${markerTable(p.markers)}<h3>Item timings</h3>${itemTable(p.items)}<h3>Most played heroes</h3><table><tr><th class="t">Hero</th><th>Maps</th><th>Won</th></tr>${p.heroes.map(h=>`<tr><td class="t">${esc(h[0])}</td><td>${h[1]}</td><td>${h[2]}</td></tr>`).join("")}</table>`,p.history);
 function calib(c,id){
   const W=620,H=290,L=52,R=16,T=14,B=46,x=v=>L+(W-L-R)*(v-.5)/.5,y=v=>T+(H-T-B)*(1-v);
@@ -200,8 +266,8 @@ function heroes(el){
   $("#hw").onchange=draw;draw();
 }
 const heroBox=(h,w)=>show(h.name,`<p class="quiet">${esc(w.label)}: ${h.maps} maps, won ${pct(h.won/h.maps)}.</p>
-  <h3>Item timings</h3><p class="quiet">The middle half of purchases falls in the usual range. The last column compares the faster half of buyers with the slower half after allowing for the team\u2019s gold lead at 10 minutes. If the margin is larger than the gap, treat it as no difference. Late items also turn up mostly in long maps, so win rates here do not prove that an item wins games.</p>
-  ${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}
+  <h3>Item timings</h3><p class="quiet">The middle half of purchases falls in the usual range. Ahead and behind split the usual time by who led at 10 minutes. The last column compares the faster half of buyers with the slower half after allowing for the team\u2019s gold lead at 10 minutes. If the margin is larger than the gap, treat it as no difference. Late items also turn up mostly in long maps, so win rates here do not prove that an item wins games.</p>
+  ${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Ahead / behind</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${i[8]&&i[9]?time(i[8])+" / "+time(i[9]):""}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}
   <h3>Common build orders</h3><p class="quiet">First three big items, leaving out boots.</p>
   ${h.builds.length?block("Build orders",`<table><tr><th class="t">Build</th><th>Maps</th><th>Won</th><th>Complete by</th></tr>${h.builds.map(b=>`<tr><td class="t" style="white-space:normal;min-width:220px">${b[0].map(esc).join(", then ")}</td><td>${b[1]}</td><td>${pct(b[2]/b[1])}</td><td>${time(b[3])}</td></tr>`).join("")}</table>`):"<p>No build order has been repeated often enough yet.</p>"}`,[]);
 const fact=(b,s)=>`<div><b>${b}</b>${s}</div>`;
@@ -214,12 +280,17 @@ function track(el){
   else h+=`<p>No published forecast has been graded yet. The first results appear here after their series finish.</p>`;
   if(b){const m=b.maps,p=m[b.production],g=b.gain_over_elo;
     h+=`<h2 style="margin-top:40px">Backtest</h2><p class="quiet">A simulation on past matches, ${long(b.from)} to ${long(b.to)}, trained only on matches from before each month. It is not the same as forecasts made in public.</p>
-    <div class="scroll" tabindex="0" role="region" aria-label="Backtest scores"><table><tr><th class="t">Method, single maps</th><th>Log loss</th><th>Brier</th><th>Favourite won</th></tr>${[["coin","Coin flip"],["elo","Plain team Elo"],["logistic","Logistic regression"],["boosting","Boosted trees"]].map(([i,n])=>`<tr><td class="t">${n}${i===b.production?" (in use)":""}</td><td>${m[i].log_loss.toFixed(4)}</td><td>${m[i].brier.toFixed(4)}</td><td>${i==="coin"?"50.0%":pct(m[i].accuracy,1)}</td></tr>`).join("")}</table></div>
+    <div class="scroll" tabindex="0" role="region" aria-label="Backtest scores"><table><tr><th class="t">Method, single maps</th><th>Log loss</th><th>Brier</th><th>Favourite won</th></tr>${[["coin","Coin flip"],["elo","Plain team Elo"],["ratings","Ratings and form"],["logistic","Plus laning, closing and hero pools"],["boosting","Boosted trees"]].filter(([i])=>m[i]).map(([i,n])=>`<tr><td class="t">${n}${i===b.production?" (in use)":""}</td><td>${m[i].log_loss.toFixed(4)}</td><td>${m[i].brier.toFixed(4)}</td><td>${i==="coin"?"50.0%":pct(m[i].accuracy,1)}</td></tr>`).join("")}</table></div>
     <p style="margin-top:12px">${g.low>0?`Over ${p.n.toLocaleString("en-GB")} maps the model beat plain Elo by ${g.mean.toFixed(4)} log loss (95% interval ${g.low.toFixed(4)} to ${g.high.toFixed(4)}).`:`Over ${p.n.toLocaleString("en-GB")} maps the model has not shown that it beats plain Elo.`}</p>
-    ${b.calibration.length?`<h3>When it says 70%, does that happen 70% of the time?</h3><p class="quiet">Series favourites in the backtest. Bars show the likely range given the sample.</p><div class="match">${calib(b.calibration)}</div>`:""}`}
+    ${b.draft?`<p>Knowing the draft as well lifts it from ${pct(b.draft.before.accuracy,1)} to ${pct(b.draft.after.accuracy,1)}${b.draft.gain.low>0?", a clear gain":", though that gain is within the margin of error"}. The Scenarios tab uses that version once all ten heroes are chosen.</p>`:""}
+    ${liveTest()}${b.calibration.length?`<h3>When it says 70%, does that happen 70% of the time?</h3><p class="quiet">Series favourites in the backtest. Bars show the likely range given the sample.</p><div class="match">${calib(b.calibration)}</div>`:""}`}
   el.innerHTML=h;
 }
-const TABS=[["forecasts","Forecasts",forecasts],["matchup","Any matchup",matchup],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["record","Track record",track]];
+function liveTest(){
+  const t=D.scenarios.live&&D.scenarios.live.tested;if(!t||!t.length)return"";
+  return`<h3>In-game odds</h3><p class="quiet">Tested on the latest 150 days, trained only on earlier maps. Log loss, lower is better.</p>${block("In-game test",`<table><tr><th class="t">Minute</th><th>Maps</th><th>Gold lead only</th><th>Full state</th><th>Leader called right</th></tr>${t.map(x=>`<tr><td class="t">${x.minute}</td><td>${x.n}</td><td>${x.lead_only.log_loss.toFixed(3)}</td><td>${x.state.log_loss.toFixed(3)}</td><td>${pct(x.state.accuracy)}</td></tr>`).join("")}</table>`)}`;
+}
+const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["record","Track record",track]];
 function go(id,push){
   if(!TABS.some(t=>t[0]===id))id="forecasts";
   for(const[t]of TABS){$("#"+t).hidden=t!==id;const b=$("#tab-"+t);b.setAttribute("aria-selected",t===id);b.tabIndex=t===id?0:-1}

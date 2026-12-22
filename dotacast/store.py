@@ -66,13 +66,19 @@ class Store:
         return self.one("SELECT value FROM meta WHERE key=?", (key,))
 
 
-def load_maps(store, cfg):
-    """Finished maps between two known teams in the configured tiers, oldest first."""
+def load_maps(store, cfg, every=False):
+    """Finished maps between two known teams in the configured tiers, oldest first.
+
+    every=True keeps all leagues. Only grading uses it: a published forecast is scored
+    whatever the event, even one too small to feed the ratings.
+    """
     df = store.frame("""SELECT m.*, l.tier, l.name AS league FROM matches m
-                        JOIN leagues l USING(leagueid)
+                        LEFT JOIN leagues l USING(leagueid)
                         WHERE m.radiant_win IS NOT NULL AND m.radiant_team_id > 0 AND m.dire_team_id > 0
                           AND m.radiant_team_id != m.dire_team_id AND m.duration > 0
                         ORDER BY m.start_time, m.match_id""")
+    if every:
+        return df.reset_index(drop=True)
     df = df[df.tier.isin(cfg["data"]["tiers"])]
     df = df[~df.league.fillna("").str.contains(cfg["data"]["exclude_leagues"], regex=True)]
     patches = store.frame("SELECT patch, start_time AS patch_start FROM patches ORDER BY start_time")

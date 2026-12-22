@@ -6,23 +6,28 @@ import json
 import numpy as np
 
 from . import __version__
-from .model import fit, predict_map, series, usable
-from .ratings import FEATURES, add_series, replay
+from .model import COLS, fit, predict_map, series, usable
+from .ratings import add_series
+from .signals import replay_all
 
-COLS = ["issued_at", "fixture_id", "start", "event", "best_of", "team_a", "team_b", "name_a", "name_b",
+LOG_COLS = ["issued_at", "fixture_id", "start", "event", "best_of", "team_a", "team_b", "name_a", "name_b",
         "p_map", "p_a", "p_draw", "p_b", "data_through", "model"]
 
 
 class Forecaster:
-    def __init__(self, maps, lineups, cfg):
-        self.ratings, rows = replay(maps, lineups, cfg["ratings"])
+    def __init__(self, maps, lineups, cfg, seen):
+        self.ratings, self.signals, rows = replay_all(maps, lineups, cfg["ratings"], seen)
         self.kind, self.min_maps = cfg["model"]["production"], cfg["model"]["min_maps"]
         train = usable(rows, cfg)
         if len(train) < 500:
             raise SystemExit(f"Only {len(train)} usable training maps so far; at least 500 are needed.")
-        self.model = fit(train, self.kind)
+        self.model, self.cols = fit(train, self.kind), COLS[self.kind]
+        self.draft_model = fit(train, "draft") if len(train.dropna(subset=COLS["draft"])) >= 500 else None
+        self.patch = maps.patch.iloc[-1]
+        # Radiant's pre-match chance for every past map, the baseline for judging habits and scenarios
+        self.prior = dict(zip(rows.match_id, self.model.predict_proba(rows[self.cols].to_numpy(float))[:, 1]))
         self.data_through = int((maps.start_time + maps.duration).max())
-        recipe = json.dumps([cfg["ratings"], cfg["model"], FEATURES], sort_keys=True, default=str)
+        recipe = json.dumps([cfg["ratings"], cfg["model"], self.cols], sort_keys=True, default=str)
         self.version = f"{__version__}-{self.kind}-{hashlib.sha256(recipe.encode()).hexdigest()[:8]}"
 
     def ready(self, tid):
@@ -30,11 +35,18 @@ class Forecaster:
         return bool(t and t.n >= self.min_maps and t.lineup)
 
     def map_p(self, a, b):
-        f = self.ratings.features(a, b)
-        return float(predict_map(self.model, np.array([[f[k] for k in FEATURES]]))[0])
+        return float(predict_map(self.model, self.inputs([(a, b)], self.cols))[0])
+
+    def inputs(self, pairs, cols):
+        out = []
+        for a, b in pairs:
+            la, lb = self.ratings.teams[a].lineup, self.ratings.teams[b].lineup
+            f = {**self.ratings.features(a, b), **self.signals.pre(self.data_through, self.patch, a, b, la, lb)}
+            out.append([f[k] for k in cols])
+        return np.array(out)
 
     def matrix(self, ids):
-        x = np.array([[self.ratings.features(a, b)[k] for k in FEATURES] for a in ids for b in ids])
+        x = self.inputs([(a, b) for a in ids for b in ids], self.cols)
         return predict_map(self.model, x).reshape(len(ids), len(ids))
 
 
@@ -74,7 +86,7 @@ def issue(fc, fixtures, resolve, path, now):
         path.parent.mkdir(parents=True, exist_ok=True)
         new = not path.exists()
         with path.open("a", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, COLS, lineterminator="\n")
+            w = csv.DictWriter(f, LOG_COLS, lineterminator="\n")
             if new:
                 w.writeheader()
             w.writerows(fresh)

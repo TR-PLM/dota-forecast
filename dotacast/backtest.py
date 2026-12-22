@@ -3,8 +3,11 @@ import json
 
 import numpy as np
 
+import pandas as pd
+
 from .model import fit, predict_map, series, usable
 from .ratings import elo_p, replay
+from .signals import replay_all
 
 DAY = 86400
 
@@ -54,7 +57,7 @@ def bootstrap_gain(y, p, q, groups, reps=1000, seed=0):
     return {"mean": float(gain.mean()), "low": float(np.quantile(draws, .025)), "high": float(np.quantile(draws, .975))}
 
 
-def walk_forward(rows, cfg, start, stop, kinds=("logistic", "boosting")):
+def walk_forward(rows, cfg, start, stop, kinds=("ratings", "logistic", "boosting", "draft")):
     use = usable(rows, cfg)
     parts, t = [], start
     while t < stop:
@@ -63,14 +66,13 @@ def walk_forward(rows, cfg, start, stop, kinds=("logistic", "boosting")):
         now = use[(use.series_start >= t) & (use.series_start < min(t + 30 * DAY, stop))].copy()
         if len(past) >= 500 and past.won.nunique() == 2 and len(now):
             for kind in kinds:
-                now[kind] = predict_map(fit(past, kind), now)
+                now[kind] = predict_map(fit(past, kind), now, kind)
             now["elo"] = elo_p(now.elo_diff)
             now["coin"] = 0.5
             parts.append(now)
         t += 30 * DAY
     if not parts:
         raise SystemExit("Not enough history to backtest yet. Finish the backfill first.")
-    import pandas as pd
     return pd.concat(parts)
 
 
@@ -87,18 +89,22 @@ def series_table(pred, kind):
     return np.array(out) if out else np.empty((0, 2))
 
 
-def run(maps, lineups, cfg, out=None):
-    _, rows = replay(maps, lineups, cfg["ratings"])
+def run(maps, lineups, cfg, seen, out=None):
+    _, _, rows = replay_all(maps, lineups, cfg["ratings"], seen)
     stop = int(rows.series_start.max()) + 1
     start = stop - cfg["model"]["backtest_days"] * DAY
     pred = walk_forward(rows, cfg, start, stop)
-    kinds, y = ["coin", "elo", "logistic", "boosting"], pred.won.to_numpy()
+    kinds, y = ["coin", "elo", "ratings", "logistic", "boosting"], pred.won.to_numpy()
     prod = cfg["model"]["production"]
     s = series_table(pred, prod)
+    d = pred.dropna(subset=["draft"])
     report = {
         "from": int(pred.series_start.min()), "to": stop, "production": prod,
         "maps": {k: scores(y, pred[k]) for k in kinds},
         "gain_over_elo": bootstrap_gain(y, pred[prod], pred.elo, pred.series),
+        "gain_over_ratings": bootstrap_gain(y, pred[prod], pred.ratings, pred.series),
+        "draft": None if d.empty else {"before": scores(d.won, d[prod]), "after": scores(d.won, d.draft),
+                                       "gain": bootstrap_gain(d.won.to_numpy(), d.draft, d[prod], d.series)},
         "by_tier": {t: scores(g.won, g[prod]) for t, g in pred.groupby("tier")},
         "series": scores(s[:, 1], s[:, 0]) if len(s) else None,
         "calibration": calibration(s[:, 1], s[:, 0]) if len(s) else [],
@@ -122,8 +128,8 @@ def tune(maps, lineups, cfg, log=print):
         for kp in (8, 14, 20, 30):
             params = {**cfg["ratings"], "k_team": float(kt), "k_player": float(kp)}
             _, rows = replay(early, lineups, params)
-            pred = walk_forward(rows, cfg, start, stop, kinds=("logistic",))
-            loss = scores(pred.won, pred.logistic)["log_loss"]
+            pred = walk_forward(rows, cfg, start, stop, kinds=("ratings",))
+            loss = scores(pred.won, pred.ratings)["log_loss"]
             log(f"  k_team={kt:<3} k_player={kp:<3} log loss {loss:.4f}")
             if best is None or loss < best[0]:
                 best = (loss, params)
