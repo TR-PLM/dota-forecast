@@ -1,0 +1,63 @@
+name: Update and publish
+on:
+  schedule:
+    - cron: "17 5,13 * * *"      # 05:17 and 13:17 UTC
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: publish                 # never two runs writing the same store
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+      PANDASCORE_TOKEN: ${{ secrets.PANDASCORE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Restore the match store
+        run: |
+          # Only a store that has never been saved may start empty. If one exists and
+          # cannot be downloaded, stop here instead of overwriting it later.
+          gh release view store >/dev/null 2>&1 || gh release create store --title "Match store" --notes "Managed by the daily workflow" --latest=false
+          if [ "$(gh release view store --json assets --jq '.assets | length')" != "0" ]; then
+            gh release download store --pattern dota.sqlite.gz --dir data
+            gunzip data/dota.sqlite.gz
+          fi
+      - run: python -m dotacast ingest
+      - name: Save the match store
+        run: |
+          gzip -k data/dota.sqlite
+          gh release upload store data/dota.sqlite.gz --clobber
+      - name: Weekly backtest
+        run: |
+          if [ ! -f reports/backtest.json ] || [ "$(date -u +%u)" = "1" ]; then
+            python -m dotacast backtest || echo "Backtest skipped"
+          fi
+      - run: python -m dotacast run
+      - name: Commit the forecast log       # before deploying, so the public history predates the results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in predictions/log.csv reports/backtest.json; do [ -f "$f" ] && git add "$f"; done
+          git diff --cached --quiet || { git commit -m "Forecasts $(date -u +%FT%H:%MZ)"; git pull --rebase; git push; }
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
