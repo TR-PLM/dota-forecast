@@ -29,7 +29,7 @@ def from_csv(path):
 
 
 def from_pandascore(token=None, http=requests):
-    token = token or os.environ.get("PANDASCORE_TOKEN", "")
+    token = token or os.environ.get("QquiqMy4WFnZOVbq-iSoVio4Js9BfsxGdjFJwVYNbMrJ3Wxp5UY", "")
     if not token:
         return []
     out = []
