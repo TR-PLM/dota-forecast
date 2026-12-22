@@ -26,6 +26,11 @@ TABLES = {
     # R/T (Roshan, Tormentor) or a building, then r or d for the side that took it. The four count
     # columns hold totals per five-minute window. All are JSON text.
     "scenes": (["match_id", "gold", "events", "kills_r", "kills_d", "smokes_r", "smokes_d"], "match_id"),
+    # fights: [start, last death, Radiant deaths, Dire deaths, Radiant's gold swing, Radiant and Dire heroes involved, buybacks]
+    "fights": (["match_id", "fights"], "match_id"),
+    "fight_windows": (["start", "stop"], "start, stop"),
+    "bans": (["match_id", "bans"], "match_id"),
+    "event_done": (["leagueid", "start", "stop"], "leagueid"),
     "scene_windows": (["start", "stop"], "start, stop"),
     "leagues": (["leagueid", "tier", "name"], "leagueid"),
     "teams": (["team_id", "name", "tag"], "team_id"),
@@ -79,6 +84,8 @@ def load_maps(store, cfg, every=False):
                         ORDER BY m.start_time, m.match_id""")
     if every:
         return df.reset_index(drop=True)
+    # older maps are kept only for tournament history and must not feed the ratings
+    df = df[df.start_time > df.start_time.max() - (cfg["data"]["history_days"] + 15) * 86400]
     df = df[df.tier.isin(cfg["data"]["tiers"])]
     df = df[~df.league.fillna("").str.contains(cfg["data"]["exclude_leagues"], regex=True)]
     patches = store.frame("SELECT patch, start_time AS patch_start FROM patches ORDER BY start_time")

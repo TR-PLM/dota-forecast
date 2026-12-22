@@ -9,6 +9,7 @@ import json
 import re
 import time
 
+from . import events
 from .opendota import QueryTimeout, QuotaExhausted
 from .store import MATCH, PLAYER_SQL
 
@@ -91,24 +92,62 @@ def build_scenes(gold, events, counts):
     return [{k: v if k == "match_id" else json.dumps(v, separators=(",", ":")) for k, v in s.items()} for s in out.values()]
 
 
-def pull_scenes(api, store, start, stop):
-    within = ("match_id in (select match_id from matches join leagues using(leagueid) where "
-              f"start_time>={start} and start_time<{stop} and tier in ('premium','professional'))")
-    counts = ("select match_id,player_slot<128 radiant,{smoke} smoke,greatest(0,(k->>'time')::int)/300 win,count(*) n "
-              f"from player_matches,unnest({{log}}) k where {within} {{extra}} group by 1,2,3,4")
+RATED = "tier in ('premium','professional')"
+
+
+def in_window(start, stop):
+    return ("match_id in (select match_id from matches join leagues using(leagueid) where "
+            f"start_time>={start} and start_time<{stop} and {RATED})")
+
+
+def halving(pull, api, store, start, stop):
+    """Run a pull over a window, splitting it whenever the query is too heavy."""
     try:
-        gold = api.sql(f"select match_id,radiant_gold_adv gold from matches where {within} and radiant_gold_adv is not null")
-        events = api.sql("select match_id,(o->>'time')::int t,o->>'type' as type,o->>'key' as key,(o->>'team')::int team "
-                         f"from matches,unnest(objectives) o where {within} and o->>'type' in "
-                         "('CHAT_MESSAGE_ROSHAN_KILL','CHAT_MESSAGE_MINIBOSS_KILL','building_kill')")
-        n = api.sql(counts.format(smoke="false", log="kills_log", extra="") + " union all " +
-                    counts.format(smoke="true", log="purchase_log", extra="and k->>'key'='smoke_of_deceit'"))
+        return pull(api, store, in_window(start, stop))
     except QueryTimeout:
         if stop - start <= MIN_WINDOW:
             raise
         mid = (start + stop) // 2
-        return pull_scenes(api, store, start, mid) + pull_scenes(api, store, mid, stop)
-    return store.upsert("scenes", build_scenes(gold, events, n))
+        return halving(pull, api, store, start, mid) + halving(pull, api, store, mid, stop)
+
+
+def pull_fights(api, store, within):
+    """Teamfights as OpenDota defines them: at least three deaths close together."""
+    def total(field, side, sign=""):
+        return f"sum(case when i{side} then {sign}(p->>'{field}')::int else 0 end)"
+
+    def joined(side):
+        return f"sum(case when i{side} and ((p->>'damage')::int>0 or (p->>'deaths')::int>0) then 1 else 0 end)"
+    rows = api.sql(
+        "select match_id,(t->>'start')::int s,(t->>'last_death')::int e,"
+        f"{total('deaths', '<6')} dr,{total('deaths', '>5')} dd,{total('gold_delta', '<6')}-{total('gold_delta', '>5')} g,"
+        f"{joined('<6')} nr,{joined('>5')} nd,sum((p->>'buybacks')::int) b "
+        "from matches,unnest(teamfights) t,json_array_elements(t->'players') with ordinality x(p,i) "
+        f"where {within} group by 1,2,3")
+    out = {}
+    for r in rows:
+        v = [int(r[k] or 0) for k in ("s", "e", "dr", "dd", "g", "nr", "nd", "b")]
+        fights = out.setdefault(r["match_id"], [])
+        if v[2] + v[3] >= 3:
+            fights.append(v)
+    return store.upsert("fights", [{"match_id": m, "fights": json.dumps(sorted(f), separators=(",", ":"))} for m, f in out.items()])
+
+
+def pull_scenes(api, store, within):
+    counts = ("select match_id,player_slot<128 radiant,{smoke} smoke,greatest(0,(k->>'time')::int)/300 win,count(*) n "
+              f"from player_matches,unnest({{log}}) k where {within} {{extra}} group by 1,2,3,4")
+    gold = api.sql(f"select match_id,radiant_gold_adv gold from matches where {within} and radiant_gold_adv is not null")
+    objectives = api.sql("select match_id,(o->>'time')::int t,o->>'type' as type,o->>'key' as key,(o->>'team')::int team "
+                         f"from matches,unnest(objectives) o where {within} and o->>'type' in "
+                         "('CHAT_MESSAGE_ROSHAN_KILL','CHAT_MESSAGE_MINIBOSS_KILL','building_kill')")
+    n = api.sql(counts.format(smoke="false", log="kills_log", extra="") + " union all " +
+                counts.format(smoke="true", log="purchase_log", extra="and k->>'key'='smoke_of_deceit'"))
+    return store.upsert("scenes", build_scenes(gold, objectives, n))
+
+
+def pull_event_details(api, store, within):
+    pull_scenes(api, store, within)
+    pull_fights(api, store, within)
 
 
 def missing_windows(store, first, now, size, overlap, table="windows"):
@@ -146,26 +185,30 @@ def pull_recent_rest(api, store, since, log=print):
     return n
 
 
+def name_missing(api, store, source, at_least):
+    """OpenDota's list of professionals has gaps. Regulars it lacks get their Steam display name."""
+    for (acc,) in store.db.execute(
+            f"""SELECT account_id FROM ({source}) WHERE account_id > 0
+                AND account_id NOT IN (SELECT account_id FROM players WHERE name IS NOT NULL AND name != '')
+                GROUP BY 1 HAVING COUNT(*) >= ? ORDER BY COUNT(*) DESC LIMIT 100""", (at_least,)).fetchall():
+        try:
+            name = (api.player(acc).get("profile") or {}).get("personaname")
+        except QuotaExhausted:
+            raise
+        except RuntimeError:
+            continue                                  # a missing name must not stop the run
+        if name:
+            store.upsert("players", [{"account_id": acc, "name": name}])
+
+
 def pull_reference(api, store, log=print):
     store.upsert("leagues", api.leagues())
     store.upsert("heroes", api.heroes())
     store.upsert("players", api.pro_players())
     store.upsert("patches", [{"patch": p["name"], "start_time": int(dt.datetime.fromisoformat(
         p["date"].replace("Z", "+00:00")).timestamp())} for p in api.patches()])
-    # OpenDota's list of professionals has gaps. Regulars it lacks get their Steam display name.
-    for (acc,) in store.db.execute(
-            """SELECT p.account_id FROM player_matches p JOIN matches m USING(match_id) JOIN leagues l USING(leagueid)
-               WHERE p.account_id > 0 AND m.start_time > ? AND l.tier != 'excluded'
-                 AND p.account_id NOT IN (SELECT account_id FROM players WHERE name IS NOT NULL AND name != '')
-               GROUP BY 1 HAVING COUNT(*) >= 20 ORDER BY COUNT(*) DESC LIMIT 100""", (int(time.time()) - 180 * DAY,)).fetchall():
-        try:
-            name = (api.player(acc).get("profile") or {}).get("personaname")
-        except QuotaExhausted:
-            raise
-        except RuntimeError:
-            continue                              # a missing name must not stop the run
-        if name:
-            store.upsert("players", [{"account_id": acc, "name": name}])
+    name_missing(api, store, f"""SELECT p.account_id FROM player_matches p JOIN matches m USING(match_id) JOIN leagues l USING(leagueid)
+                                 WHERE m.start_time > {int(time.time()) - 180 * DAY} AND l.tier != 'excluded'""", 20)
     unnamed = {r[0] for r in store.db.execute(
         """SELECT DISTINCT t FROM (SELECT radiant_team_id t, start_time s FROM matches
            UNION ALL SELECT dire_team_id, start_time FROM matches)
@@ -215,20 +258,34 @@ def run(api, store, cfg, now=None, log=print):
                 store.upsert("windows", [{"start": start, "stop": stop}])
             log(f"[{i}/{len(todo)}] {label}: {n} maps")
         pull_reference(api, store, log)
-        todo = missing_windows(store, now - c["history_days"] * DAY, now, c["window_days"] * DAY,
-                               c["overlap_days"] * DAY, "scene_windows")
-        for i, (start, stop, final) in enumerate(todo, 1):
-            try:
-                n = pull_scenes(api, store, start, stop)
-            except QuotaExhausted:
-                raise
-            except (RuntimeError, QueryTimeout) as e:
-                complete = False
-                log(f"[timelines {i}/{len(todo)}] failed ({e})")
-                continue
-            if final:
-                store.upsert("scene_windows", [{"start": start, "stop": stop}])
-            log(f"[timelines {i}/{len(todo)}] {dt.datetime.fromtimestamp(start, dt.UTC).date()}: {n} maps")
+        for name, table, pull in (("timelines", "scene_windows", pull_scenes), ("fights", "fight_windows", pull_fights)):
+            todo = missing_windows(store, now - c["history_days"] * DAY, now, c["window_days"] * DAY, c["overlap_days"] * DAY, table)
+            for i, (start, stop, final) in enumerate(todo, 1):
+                try:
+                    n = halving(pull, api, store, start, stop)
+                except QuotaExhausted:
+                    raise
+                except (RuntimeError, QueryTimeout) as e:
+                    complete = False
+                    log(f"[{name} {i}/{len(todo)}] failed ({e})")
+                    continue
+                if final:
+                    store.upsert(table, [{"start": start, "stop": stop}])
+                log(f"[{name} {i}/{len(todo)}] {dt.datetime.fromtimestamp(start, dt.UTC).date()}: {n} maps")
+        try:
+            events.pull(api, store, cfg, now, pull_event_details, log)
+        except QuotaExhausted:
+            raise
+        except (RuntimeError, QueryTimeout) as e:     # history is a bonus; forecasts must still go out
+            complete = False
+            log(f"[events] stopped ({e})")
+        name_missing(api, store, """SELECT p.account_id FROM player_matches p JOIN matches m USING(match_id)
+                                    JOIN event_done e ON e.leagueid=m.leagueid AND m.start_time BETWEEN e.start AND e.stop""", 8)
+        teams = [r[0] for r in store.db.execute(
+            """SELECT DISTINCT t FROM (SELECT radiant_team_id t, leagueid FROM matches UNION SELECT dire_team_id, leagueid FROM matches)
+               JOIN event_done USING(leagueid) WHERE t NOT IN (SELECT team_id FROM teams)""")]
+        for i in range(0, len(teams), 200):
+            store.upsert("teams", api.sql(f"select team_id,name,tag from teams where team_id in ({','.join(map(str, teams[i:i + 200]))})"))
     except QuotaExhausted as e:
         log(f"{e}. Progress is saved; the next run continues from here.")
         return False
