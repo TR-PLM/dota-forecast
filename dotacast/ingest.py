@@ -5,6 +5,7 @@ retried. Finished windows are recorded, so an interrupted backfill resumes where
 it stopped. If SQL is unavailable, recent matches come from the ordinary endpoints.
 """
 import datetime as dt
+import json
 import re
 import time
 
@@ -65,10 +66,55 @@ def pull_window(api, store, start, stop, items_from=0):
     return store.upsert("matches", matches)
 
 
-def missing_windows(store, first, now, size, overlap):
+def event_code(row):
+    """'Rr' = Roshan to Radiant, 'tower1d' = a tier-one tower taken by Dire, and so on; None if not needed."""
+    kind, key = row["type"], row["key"] or ""
+    if kind != "building_kill":
+        side = {2: "r", 3: "d"}.get(row["team"])
+        return side and ("R" if "ROSHAN" in kind else "T") + side
+    what = re.search(r"(goodguys|badguys)_(tower\d|melee_rax|range_rax|fort)", key)
+    return what and what[2].replace("_rax", "") + ("d" if what[1] == "goodguys" else "r")
+
+
+def build_scenes(gold, events, counts):
+    out = {r["match_id"]: {"match_id": r["match_id"], "gold": r["gold"], "events": [],
+                           "kills_r": [], "kills_d": [], "smokes_r": [], "smokes_d": []} for r in gold if r["gold"]}
+    for e in sorted(events, key=lambda e: e["t"]):
+        code = event_code(e)
+        if code and e["match_id"] in out:
+            out[e["match_id"]]["events"].append([e["t"], code])
+    for c in counts:
+        if c["match_id"] in out:
+            row = out[c["match_id"]][("smokes_" if c["smoke"] else "kills_") + ("r" if c["radiant"] else "d")]
+            row.extend([0] * (int(c["win"]) + 1 - len(row)))
+            row[int(c["win"])] += int(c["n"])
+    return [{k: v if k == "match_id" else json.dumps(v, separators=(",", ":")) for k, v in s.items()} for s in out.values()]
+
+
+def pull_scenes(api, store, start, stop):
+    within = ("match_id in (select match_id from matches join leagues using(leagueid) where "
+              f"start_time>={start} and start_time<{stop} and tier in ('premium','professional'))")
+    counts = ("select match_id,player_slot<128 radiant,{smoke} smoke,greatest(0,(k->>'time')::int)/300 win,count(*) n "
+              f"from player_matches,unnest({{log}}) k where {within} {{extra}} group by 1,2,3,4")
+    try:
+        gold = api.sql(f"select match_id,radiant_gold_adv gold from matches where {within} and radiant_gold_adv is not null")
+        events = api.sql("select match_id,(o->>'time')::int t,o->>'type' as type,o->>'key' as key,(o->>'team')::int team "
+                         f"from matches,unnest(objectives) o where {within} and o->>'type' in "
+                         "('CHAT_MESSAGE_ROSHAN_KILL','CHAT_MESSAGE_MINIBOSS_KILL','building_kill')")
+        n = api.sql(counts.format(smoke="false", log="kills_log", extra="") + " union all " +
+                    counts.format(smoke="true", log="purchase_log", extra="and k->>'key'='smoke_of_deceit'"))
+    except QueryTimeout:
+        if stop - start <= MIN_WINDOW:
+            raise
+        mid = (start + stop) // 2
+        return pull_scenes(api, store, start, mid) + pull_scenes(api, store, mid, stop)
+    return store.upsert("scenes", build_scenes(gold, events, n))
+
+
+def missing_windows(store, first, now, size, overlap, table="windows"):
     """Fixed windows from `first` to `now` not yet pulled, newest first."""
     first -= first % size                         # align, so the grid is the same on every run
-    done = {tuple(r) for r in store.db.execute("SELECT start, stop FROM windows")}
+    done = {tuple(r) for r in store.db.execute(f"SELECT start, stop FROM {table}")}
     todo, start = [], first
     while start < now:
         stop = start + size
@@ -169,6 +215,20 @@ def run(api, store, cfg, now=None, log=print):
                 store.upsert("windows", [{"start": start, "stop": stop}])
             log(f"[{i}/{len(todo)}] {label}: {n} maps")
         pull_reference(api, store, log)
+        todo = missing_windows(store, now - c["history_days"] * DAY, now, c["window_days"] * DAY,
+                               c["overlap_days"] * DAY, "scene_windows")
+        for i, (start, stop, final) in enumerate(todo, 1):
+            try:
+                n = pull_scenes(api, store, start, stop)
+            except QuotaExhausted:
+                raise
+            except (RuntimeError, QueryTimeout) as e:
+                complete = False
+                log(f"[timelines {i}/{len(todo)}] failed ({e})")
+                continue
+            if final:
+                store.upsert("scene_windows", [{"start": start, "stop": stop}])
+            log(f"[timelines {i}/{len(todo)}] {dt.datetime.fromtimestamp(start, dt.UTC).date()}: {n} maps")
     except QuotaExhausted as e:
         log(f"{e}. Progress is saved; the next run continues from here.")
         return False

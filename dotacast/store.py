@@ -22,6 +22,11 @@ TABLES = {
     "player_matches": (PLAYER, "match_id, player_slot"),
     "purchases": (["match_id", "player_slot", "item", "t"], "match_id, player_slot, item"),
     "items": (["item", "name", "cost"], "item"),
+    # One row per parsed map. gold: Radiant's lead at each minute. events: [second, code] where the code is
+    # R/T (Roshan, Tormentor) or a building, then r or d for the side that took it. The four count
+    # columns hold totals per five-minute window. All are JSON text.
+    "scenes": (["match_id", "gold", "events", "kills_r", "kills_d", "smokes_r", "smokes_d"], "match_id"),
+    "scene_windows": (["start", "stop"], "start, stop"),
     "leagues": (["leagueid", "tier", "name"], "leagueid"),
     "teams": (["team_id", "name", "tag"], "team_id"),
     "players": (["account_id", "name", "country_code"], "account_id"),
