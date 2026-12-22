@@ -1,0 +1,9 @@
+{
+ "ratings": {
+  "k_team": 12.0,
+  "k_player": 30.0,
+  "new_boost": 1.5,
+  "start": 1500.0
+ },
+ "log_loss": 0.6543460610676053
+}
