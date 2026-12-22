@@ -143,7 +143,7 @@ class FakeApi:
         self.rows = [dict(match_id=i, start_time=now - i * DAY, duration=2000, radiant_win=True, radiant_team_id=1,
                           dire_team_id=2, series_id=0, series_type=0, leagueid=1, radiant_score=1, dire_score=0)
                      for i in range(1, 100)]
-        self.limit, self.quota, self.windows = limit_days, quota, 0
+        self.limit, self.quota, self.windows, self.event_queries = limit_days, quota, 0, []
 
     def sql(self, q):
         import re
@@ -152,11 +152,22 @@ class FakeApi:
             raise QuotaExhausted("limit")
         if "from teams" in q:
             return [{"team_id": 1, "name": "One", "tag": "1"}, {"team_id": 2, "name": "Two", "tag": "2"}]
-        a, b = (int(re.search(p, q)[1]) for p in (r"start_time>=(\d+)", r"start_time<(\d+)"))
+        if "picks_bans" in q or "leagueid in (" in q or "between" in q:
+            a, b = 0, 0
+        else:
+            a, b = (int(re.search(p, q)[1]) for p in (r"start_time>=(\d+)", r"start_time<(\d+)"))
         if self.limit and b - a > self.limit * DAY:
             raise QueryTimeout("statement timeout")
         self.windows += 1
         got = [m for m in self.rows if a <= m["start_time"] < b]
+        if "leagueid in (65001" in q:
+            return [dict(match_id=5000 + i, start_time=(1345000000 if i < 40 else 1300000000) + i * 3600, duration=2000, radiant_win=True,
+                         radiant_team_id=11, dire_team_id=12, series_id=9, series_type=2, leagueid=65001, radiant_score=1, dire_score=0) for i in range(70)]
+        if "between" in q:                       # details for the events
+            self.event_queries.append(q)
+            return [{"match_id": 5001, "hero_id": 3, "team": 1}] if "picks_bans" in q else []
+        if "teamfights" in q:
+            return [{"match_id": m["match_id"], "s": 600, "e": 630, "dr": "1", "dd": "3", "g": "900", "nr": 5, "nd": 4, "b": 0} for m in got]
         if "radiant_gold_adv" in q:
             return [{"match_id": m["match_id"], "gold": [0, 100, -50]} for m in got]
         if "objectives" in q:
@@ -189,10 +200,14 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     assert 0 < part < 90
     api = FakeApi(END, limit_days=4)
     assert ingest.run(api, st, c, now=END, log=lambda *_: None) is True
-    full = st.one("SELECT COUNT(*) FROM matches")
+    event = [r[0] for r in st.db.execute("SELECT start_time FROM matches WHERE leagueid=65001")]
+    assert len(event) == 40 and min(event) >= 1345000000              # the qualifier block is dropped
+    assert st.one("SELECT bans FROM bans WHERE match_id=5001") == "[[3,1]]" and st.one("SELECT COUNT(*) FROM event_done") == 1
+    full = st.one("SELECT COUNT(*) FROM matches WHERE leagueid=1")
     assert full >= 90
     assert st.one("SELECT COUNT(*) FROM player_matches") == full * 10
     assert st.one("SELECT COUNT(*) FROM purchases") == full
+    assert st.one("SELECT fights FROM fights LIMIT 1") == "[[600,630,1,3,900,5,4,0]]"
     assert st.one("SELECT COUNT(*) FROM scenes") == full
     assert st.db.execute("SELECT events, kills_r FROM scenes").fetchone() == ('[[1200,"Rr"]]', "[0,0,3]")
     assert [r[0] for r in st.db.execute("SELECT item FROM items")] == ["blink"]
@@ -201,7 +216,7 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     assert dict(st.db.execute("SELECT account_id, name FROM players WHERE account_id < 3")) == {1: "Known", 2: "steam2"}
     again = FakeApi(END)
     ingest.run(again, st, c, now=END, log=lambda *_: None)
-    assert st.one("SELECT COUNT(*) FROM matches") == full and again.windows <= 6
+    assert st.one("SELECT COUNT(*) FROM matches WHERE leagueid=1") == full and again.windows <= 8
 
 
 def test_streamer_leagues_are_left_out(league):
