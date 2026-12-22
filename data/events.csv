@@ -1,43 +1,43 @@
-leagueid,kind,name
-65001,The International,The International 2012
-65006,The International,The International 2013
-600,The International,The International 2014
-2733,The International,The International 2015
-4664,The International,The International 2016
-5401,The International,The International 2017
-9870,The International,The International 2018
-10749,The International,The International 2019
-13256,The International,The International 2021
-14268,The International,The International 2022
-15728,The International,The International 2023
-16935,The International,The International 2024
-18324,The International,The International 2025
-19719,The International,The International 2026
-3671,Majors,Frankfurt Major 2015
-4266,Majors,Shanghai Major 2016
-4479,Majors,Manila Major 2016
-4874,Majors,Boston Major 2016
-5157,Majors,Kiev Major 2017
-5609,Majors,ESL One Hamburg 2017
-5627,Majors,DreamLeague Season 8 (2017)
-9633,Majors,ESL One Katowice 2018
-9584,Majors,Bucharest Major 2018
-9643,Majors,Dota 2 Asia Championships 2018
-9601,Majors,EPICENTER XL 2018
-9862,Majors,MDL Changsha Major 2018
-9880,Majors,ESL One Birmingham 2018
-9943,Majors,China Supermajor 2018
-10296,Majors,Kuala Lumpur Major 2018
-10482,Majors,Chongqing Major 2019
-10681,Majors,Stockholm Major 2019 (DreamLeague 11)
-10810,Majors,Paris Major 2019
-10826,Majors,EPICENTER Major 2019
-11280,Majors,Chengdu Major 2019
-11517,Majors,Leipzig Major 2020 (DreamLeague 13)
-12906,Majors,Singapore Major 2021
-12964,Majors,Kyiv Major 2021
-14173,Majors,Stockholm Major 2022
-14417,Majors,Arlington Major 2022
-15089,Majors,Lima Major 2023
-15251,Majors,Berlin Major 2023
-15438,Majors,Bali Major 2023
+leagueid,kind,name,until
+65001,The International,The International 2012,
+65006,The International,The International 2013,
+600,The International,The International 2014,
+2733,The International,The International 2015,
+4664,The International,The International 2016,
+5401,The International,The International 2017,
+9870,The International,The International 2018,
+10749,The International,The International 2019,
+13256,The International,The International 2021,
+14268,The International,The International 2022,
+15728,The International,The International 2023,
+16935,The International,The International 2024,
+18324,The International,The International 2025,
+19719,The International,The International 2026,
+3671,Majors,Frankfurt Major 2015,
+4266,Majors,Shanghai Major 2016,
+4479,Majors,Manila Major 2016,
+4874,Majors,Boston Major 2016,
+5157,Majors,Kiev Major 2017,
+5609,Majors,ESL One Hamburg 2017,
+5627,Majors,DreamLeague Season 8 (2017),2017-12-15
+9633,Majors,ESL One Katowice 2018,
+9584,Majors,Bucharest Major 2018,
+9643,Majors,Dota 2 Asia Championships 2018,
+9601,Majors,EPICENTER XL 2018,
+9862,Majors,MDL Changsha Major 2018,
+9880,Majors,ESL One Birmingham 2018,
+9943,Majors,China Supermajor 2018,
+10296,Majors,Kuala Lumpur Major 2018,
+10482,Majors,Chongqing Major 2019,
+10681,Majors,Stockholm Major 2019 (DreamLeague 11),
+10810,Majors,Paris Major 2019,
+10826,Majors,EPICENTER Major 2019,
+11280,Majors,Chengdu Major 2019,
+11517,Majors,Leipzig Major 2020 (DreamLeague 13),
+12906,Majors,Singapore Major 2021,
+12964,Majors,Kyiv Major 2021,
+14173,Majors,Stockholm Major 2022,
+14417,Majors,Arlington Major 2022,
+15089,Majors,Lima Major 2023,
+15251,Majors,Berlin Major 2023,
+15438,Majors,Bali Major 2023,
