@@ -1,0 +1,33 @@
+[data]
+db = "data/dota.sqlite"
+history_days = 900          # how far back the backfill goes
+item_history_days = 365     # item purchase times are bulky, so keep one year
+window_days = 14            # size of each bulk query; halved automatically on timeout
+overlap_days = 3            # re-pull recent days, because OpenDota fills in late data
+tiers = ["premium", "professional"]
+# Show matches carry a "professional" tag but use mixed, one-off rosters.
+exclude_leagues = '(?i)streamer|show\s?match|all[- ]?star|\b1v1\b|charity'
+
+[ratings]                   # `tune` writes better values to data/params.json, which wins over these
+k_team = 24.0
+k_player = 16.0
+new_boost = 1.5             # extra K for teams/players with little history
+start = 1500.0
+
+[model]
+burn_in_days = 150          # ratings warm up; these maps never train the model
+min_maps = 10               # a team needs this many maps before we train on or forecast it
+backtest_days = 365
+production = "logistic"     # or "boosting"
+
+[publish]
+title = "Dota 2 Forecast"
+active_days = 60            # teams and players idle longer than this leave the tables
+team_min_maps = 20
+player_window_days = 180
+player_min_maps = 20
+matchup_teams = 60
+item_days = 120             # window for hero builds and item timings; the current patch is shown separately
+hero_min_maps = 10
+major_item_cost = 2200      # what counts as a build step
+log = "predictions/log.csv"

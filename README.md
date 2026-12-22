@@ -1,0 +1,62 @@
+# Dota 2 Forecast
+
+Rates every active professional Dota 2 team and player, forecasts upcoming series, publishes a site and keeps a public, append-only record of how the forecasts did.
+
+## Put it live
+
+1. Create a **public** GitHub repository from this folder. In Settings > Pages, set the source to **GitHub Actions**.
+2. In Settings > Secrets and variables > Actions, add `PANDASCORE_TOKEN` (free account, supplies fixtures). `OPENDOTA_API_KEY` is optional and billed by OpenDota.
+3. Open the Actions tab and run **Update and publish**. The first run pulls about two and a half years of matches. If it hits OpenDota's daily limit it stops cleanly; run it again the next day and it continues.
+4. After that it runs by itself at 05:17 and 13:17 UTC.
+
+## Run it on your own machine
+
+```
+pip install -r requirements.txt
+python -m dotacast demo        # the whole site from invented data, no network
+python -m dotacast ingest      # real matches; safe to interrupt and repeat
+python -m dotacast status      # check which leagues made it in
+python -m dotacast tune        # choose rating speeds using only older data
+python -m dotacast backtest    # does the model beat plain Elo?
+python -m dotacast run         # forecast, grade, build public/
+```
+
+To view `public/`, run `python -m http.server -d public`.
+
+## Before you announce it
+
+1. Read the league list from `status`. OpenDota tags some show matches as professional. `exclude_leagues` in `config.toml` drops them.
+2. Run `tune`, then `backtest`, and commit `data/params.json` and `reports/backtest.json`. Tuning never touches the backtest year. Do not adjust settings repeatedly to improve the backtest, or it stops being an honest test.
+3. If the interval printed by `backtest` includes zero, the model has not shown it beats plain Elo. Say so, or hold off.
+4. Check the skipped fixtures in the first `run`. Add unmatched names to `data/aliases.csv` as `name,team_id`; the id is in the team's OpenDota URL.
+
+## How it works
+
+| Step | File | What it does |
+|---|---|---|
+| Fetch | `opendota.py`, `ingest.py` | Bulk SQL in 14-day windows, halved on timeout, resumable. Falls back to the ordinary endpoints for recent matches |
+| Rate | `ratings.py` | A team Elo plus an Elo for each player. Lineup strength is the mean of five players, so it follows transfers |
+| Describe | `details.py` | KDA, laning, vision and fight markers, item timings, build orders. Set windows and thresholds under `[publish]` in `config.toml` |
+| Predict | `model.py` | Logistic regression on seven rating, form, head-to-head and roster-stability differences. Boosted trees run beside it as a challenger |
+| Test | `backtest.py` | Retrains every 30 days, scores the next 30, compares with a coin flip and plain Elo |
+| Record | `forecast.py` | Appends to `predictions/log.csv`, never edits. Each run commits it before the site is deployed |
+| Publish | `publish.py`, `site.html` | Static site and CSV files. Refuses to publish stale or implausible data |
+
+Features are fixed before a series starts, and a result counts only once its map has finished. The tests scramble future results and check that no earlier feature moves.
+
+## Known limits
+
+- **Rosters:** a forecast uses each team's most recent five. A stand-in or transfer announced since then is not seen.
+- **Player ratings:** five players who always play together get identical rating changes. Impact, which compares a player with peers at the same farm rank, patch and result, is the better way to separate them.
+- **Farm rank** is net worth order inside the team, not the announced position.
+- **Series odds** treat maps as independent.
+- **Replay data:** timings, wards, stacks and 10-minute numbers exist only for maps whose replay OpenDota has parsed. Unparsed maps are left out of those averages, not counted as zero.
+- **Item timings** are the first shop purchase. An Aghanim's Shard gained another way has no purchase time.
+- **Item win rates are descriptive.** Teams that are ahead buy faster. The fast versus slow comparison allows for the gold lead at 10 minutes, which reduces that bias but does not remove it.
+- **Gameplay markers do not feed the forecast model.** Add one to `FEATURES` only if the backtest improves.
+- **Drafts** are not used, because forecasts are issued before them.
+- **Closed regions:** teams that rarely meet outside opponents are harder to place against the rest.
+
+## Data terms
+
+Check OpenDota's and PandaScore's current terms before earning money from this, and especially before anything related to betting.
