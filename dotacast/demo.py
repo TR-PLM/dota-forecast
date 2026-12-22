@@ -36,7 +36,7 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                           {"leagueid": 2, "tier": "professional", "name": "Demo Circuit"},
                           {"leagueid": 3, "tier": "professional", "name": "Demo Streamers League"}])
     st.upsert("patches", [{"patch": f"D.{i + 1}", "start_time": start + i * 200 * DAY} for i in range(5)])
-    matches, players, buys, scenes, truth, mid, sid = [], [], [], [], {}, 10_000, 500
+    matches, players, buys, scenes, fights, truth, mid, sid = [], [], [], [], [], {}, 10_000, 500
     for d in range(days):
         for p in pid:
             skill[p] += rng.normal(0, .015) - .0004 * skill[p]
@@ -68,6 +68,12 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                            (rng.normal(1700, 200), "tower2"), (rng.normal(2100, 200), "melee")) if 0 < t < dur]
                     count = {k: json.dumps(rng.poisson(r, dur // 300 + 1).tolist()) for k, r in
                              (("kills_r", 4), ("kills_d", 4), ("smokes_r", 1.2), ("smokes_d", 1.2))}
+                    brawls = []
+                    for t in sorted(rng.uniform(300, dur - 60, rng.poisson(6)).astype(int).tolist()):
+                        good = rng.random() < (.65 if win else .35)
+                        lost, dead = int(rng.integers(0, 3)), int(rng.integers(3, 6))
+                        brawls.append([t, t + 30, lost if good else dead, dead if good else lost, 1500 if good else -1500, 5, 5, 0])
+                    fights.append(dict(match_id=mid, fights=json.dumps(brawls)))
                     scenes.append(dict(match_id=mid, gold=json.dumps(gold.tolist()), events=json.dumps(sorted(ev)), **count))
                 for base, team, w in ((0, rad, win), (128, dire, not win)):
                     for pos, p in enumerate(roster[team]):
@@ -98,5 +104,6 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
     st.upsert("player_matches", players)
     st.upsert("purchases", buys)
     st.upsert("scenes", scenes)
+    st.upsert("fights", fights)
     st.meta("demo", 1)
     return st, truth, roster

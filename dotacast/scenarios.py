@@ -22,7 +22,9 @@ LENGTHS = [(0, 30), (30, 40), (40, 50), (50, 999)]
 
 def load_scenes(store, maps, prior):
     """Parsed maps with JSON unpacked. prior: {match_id: Radiant's pre-match win chance}."""
-    s = store.frame("SELECT * FROM scenes")
+    if maps.empty:
+        return pd.DataFrame()
+    s = store.frame("SELECT * FROM scenes WHERE match_id BETWEEN ? AND ?", (int(maps.match_id.min()), int(maps.match_id.max())))
     cols = ["match_id", "start_time", "duration", "radiant_win", "radiant_team_id", "dire_team_id", "patch"]
     s = s.merge(maps[cols], on="match_id")
     for c in ("gold", "events", "kills_r", "kills_d", "smokes_r", "smokes_d"):
@@ -99,6 +101,83 @@ def team_rows(s):
                         "tower_t": tower[0] if tower else np.nan, "tower_first": float(tower[1] == side) if tower else np.nan,
                         "torm_first": float(torm[0][1] == side) if torm else np.nan, "torm_t": torm[0][0] if torm else np.nan})
     return pd.DataFrame(out)
+
+
+def load_fights(store, match_ids):
+    """{match_id: fights}. Every parsed map has an entry, empty when it had no teamfight."""
+    wanted = set(match_ids)
+    out = {m: json.loads(f) for m, f in store.db.execute("SELECT match_id, fights FROM fights") if m in wanted}
+    if out:
+        low = min(out)
+        for (m,) in store.db.execute("SELECT match_id FROM scenes WHERE match_id >= ?", (low,)):
+            if m in wanted:
+                out.setdefault(m, [])
+    return out
+
+
+def fight_rows(fights, m, events=None):
+    """Two rows per teamfight, one from each side. Fewer deaths wins; equal deaths go to the gold swing."""
+    out = []
+    for g in m.itertuples(index=False):
+        took = (events or {}).get(g.match_id, [])
+        rosh = [t for t, c in took if c[0] == "R"]
+        for n, (start, end, dr, dd, gold, nr, nd, buy) in enumerate(fights.get(g.match_id, [])):
+            edge = (dd - dr) or (gold > 0) - (gold < 0)
+            for side, team, sign in (("r", g.radiant_team_id, 1), ("d", g.dire_team_id, -1)):
+                out.append({"match_id": g.match_id, "team": int(team), "start": start, "n": n, "gold": sign * gold,
+                            "won_fight": np.nan if edge == 0 else float(sign * edge > 0), "heroes": nr if sign > 0 else nd,
+                            "won_map": int(g.radiant_win == (sign > 0)),
+                            "took": any(start <= t <= end + 90 and c[-1] == side and c[0] != "T" for t, c in took),
+                            "near_rosh": any(start - 60 <= t <= end + 60 for t in rosh)})
+    return pd.DataFrame(out)
+
+
+def fight_windows(f, lengths):
+    """Teamfights per map in each five-minute window. f: one row per fight; lengths: minutes by match."""
+    out = []
+    for w in range(WINDOWS):
+        ids = lengths[lengths >= (w + 1) * 5].index
+        x = f[(f.start >= w * 300) & (f.start < (w + 1) * 300) & f.match_id.isin(ids)]
+        out.append(round(len(x) / len(ids), 2) if len(ids) >= 5 else None)
+    return out
+
+
+PHASES = [(0, 20), (20, 35), (35, 999)]
+
+
+def fight_habits(f, lengths):
+    """One team's teamfights (or everyone's)."""
+    def share(x, col="won_fight"):
+        x = x[col].dropna()
+        return [int(x.sum()), len(x)]
+    first, won = f[f.n == 0], f[f.won_fight == 1]
+    w = fight_windows(f, lengths)
+    return {"per_map": round(len(f) / len(lengths), 1), "windows": w, "won": share(f),
+            "first": number(first.start.median()), "first_won": share(first),
+            "map_after_first": share(first[first.won_fight == 1], "won_map"), "map_after_loss": share(first[first.won_fight == 0], "won_map"),
+            "phases": [share(f[(f.start >= a * 60) & (f.start < b * 60)]) for a, b in PHASES],
+            "converted": share(won, "took"), "at_rosh": share(f[f.near_rosh]), "swing": number(won.gold.median())}
+
+
+def fight_books(fights, m, events):
+    """(everyone, {team: habits}) from recent maps that have teamfight records."""
+    m = m[m.match_id.isin(fights)]
+    if len(m) < 30:
+        return None, {}
+    f, minutes = fight_rows(fights, m, events), m.set_index("match_id").duration / 60
+    both = f[f.index % 2 == 0]                        # one row per fight for counts
+    league = fight_habits(f, minutes)
+    league["per_map"], league["windows"] = round(len(both) / len(m), 1), fight_windows(both, minutes)
+    league["by_window"] = []
+    for w in range(1, WINDOWS + 2):
+        x = f[(f.start >= w * 300) & (f.start < (w + 1) * 300 if w <= WINDOWS else True) & (f.won_fight == 1)]
+        league["by_window"].append([w * 5, len(x), number(x.gold.median()), int(x.won_map.sum())])
+    books = {}
+    for t, x in f.groupby("team"):
+        ids = m[(m.radiant_team_id == t) | (m.dire_team_id == t)].match_id
+        if len(ids) >= 10:
+            books[int(t)] = fight_habits(x, minutes[ids])
+    return league, books
 
 
 def by_window(lists, minutes):

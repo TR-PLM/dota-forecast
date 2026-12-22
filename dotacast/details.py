@@ -27,9 +27,16 @@ MARKERS = [
 def rows(store, maps, now, days):
     """One row per player per map in the window, with result, farm rank and derived rates."""
     window = maps[maps.start_time > now - days * DAY]
+    pm = derive(store, window)
+    return pm if pm.empty else pm.dropna(subset=["farm"])
+
+
+def derive(store, window):
+    """Player rows with derived rates for any set of maps."""
     if window.empty:
         return pd.DataFrame()
-    pm = store.frame("SELECT * FROM player_matches WHERE match_id >= ?", (int(window.match_id.min()),))
+    pm = store.frame("SELECT * FROM player_matches WHERE match_id BETWEEN ? AND ?",
+                     (int(window.match_id.min()), int(window.match_id.max())))
     pm = pm.merge(window[["match_id", "start_time", "duration", "radiant_win", "patch", "radiant_team_id", "dire_team_id"]], on="match_id")
     if pm.empty:
         return pm
@@ -49,7 +56,7 @@ def rows(store, maps, now, days):
     team10 = side.gold10.transform(lambda s: s.sum(min_count=5))
     both = pm.groupby("match_id").gold10.transform(lambda s: s.sum(min_count=10))
     pm["lead10"] = 2 * team10 - both
-    return pm.dropna(subset=["farm"])
+    return pm
 
 
 def averages(g):

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import details, scenarios
+from . import details, events, scenarios
 from .backtest import calibration
 from .model import COLS
 
@@ -118,6 +118,11 @@ def scenario_data(store, fc, maps, seen, ids, people, cfg, now):
     out = {"live": scenarios.live_model(s) if len(s) else None, "league": None, "draft": None,
            "familiarity": scenarios.familiarity(maps, seen, fc.prior)}
     out["league"], books = scenarios.playbooks(s, now, cfg["publish"]["player_window_days"])
+    recent = maps[maps.start_time > now - cfg["publish"]["player_window_days"] * DAY]
+    took = dict(zip(s.match_id, s.events)) if len(s) else {}
+    out["fights"], fight_books = scenarios.fight_books(scenarios.load_fights(store, recent.match_id), recent, took)
+    for t, book in books.items():
+        book["fights"] = fight_books.get(t)
     if fc.draft_model is not None and len(ids) > 1:
         scale, line = fc.draft_model[0].scale_, fc.draft_model[1]
         w, cols = line.coef_[0] / scale, COLS["draft"]
@@ -190,11 +195,18 @@ def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=Fal
         shutil.rmtree(out)
     out.mkdir(parents=True)
     page = (Path(__file__).parent / "site.html").read_text(encoding="utf-8")
+    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
+    history = events.build(store, cfg, names, people, heroes)
+    if inline:
+        data["events"] = history
     text = json.dumps(data, separators=(",", ":"), default=int)
     if inline:
         page = page.replace('id="data">null<', 'id="data">' + text.replace("<", "\\u003c") + "<")
     else:
         (out / "data.json").write_text(text, encoding="utf-8")
+        (out / "events.json").write_text(json.dumps(history, separators=(",", ":"), default=int), encoding="utf-8")
+        write_csv(out / "tournament_heroes.csv", [{"event": e["name"], **h} for e in history for h in e["heroes"]])
+        write_csv(out / "tournament_players.csv", [{"event": e["name"], **p} for e in history for p in e["players"]])
         write_csv(out / "teams.csv", teams)
         write_csv(out / "players.csv", everyone)   # everyone active, including small samples
         write_csv(out / "forecasts.csv", log)

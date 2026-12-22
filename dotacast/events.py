@@ -4,14 +4,16 @@ data/events.csv lists The Internationals and Valve's Majors by OpenDota league i
 Recent big events are found by name. Older entries also hold their qualifiers, so
 only the main stage is kept: the last block of play with no gap longer than a week.
 """
+import calendar
 import csv
 import json
 import re
+import time
 
 import numpy as np
 import pandas as pd
 
-from . import scenarios
+from . import details, scenarios
 from .opendota import QueryTimeout
 from .store import MATCH, PLAYER_SQL
 
@@ -24,13 +26,25 @@ NOT_MAIN = re.compile(r"(?i)qualif|division|closed|open|road to")
 def catalogue(store, cfg):
     """Every event: [{leagueid, kind, name}]. Listed events first, then recent ones found by name."""
     with (cfg["home"] / "data" / "events.csv").open(encoding="utf-8") as f:
-        out = [{**r, "leagueid": int(r["leagueid"])} for r in csv.DictReader(f)]
+        out = [{**r, "leagueid": int(r["leagueid"]), "until": day(r["until"]) if r.get("until") else None}
+               for r in csv.DictReader(f)]
     known = {e["leagueid"] for e in out}
     for lid, name, n in store.db.execute("""SELECT leagueid, l.name, COUNT(*) FROM matches JOIN leagues l USING(leagueid)
                                             GROUP BY 1 HAVING COUNT(*) >= 40"""):
         if lid not in known and RECENT.search(name or "") and not NOT_MAIN.search(name):
             out.append({"leagueid": lid, "kind": "Other top events", "name": re.sub(r"(?i)\s*powered by intel", "", name).strip()})
     return out
+
+
+def day(text):
+    return calendar.timegm(time.strptime(text, "%Y-%m-%d"))
+
+
+def names_then(cfg, names, when):
+    """Team names as they were at `when`: OpenDota only keeps each team's latest name."""
+    with (cfg["home"] / "data" / "team_names.csv").open(encoding="utf-8") as f:
+        old = {int(r["team_id"]): r["name"] for r in csv.DictReader(f) if day(r["from"]) <= when <= day(r["until"])}
+    return {**names, **old}
 
 
 def main_stage(times, gap=7 * DAY):
@@ -69,8 +83,9 @@ def spread(run, conds):
 
 def pull(api, store, cfg, now, scenes_for, log=print):
     """Collect listed events once each, and bans for recent ones until two weeks after they end."""
-    done = {r[0] for r in store.db.execute("SELECT leagueid FROM event_done")}
-    todo = [e for e in catalogue(store, cfg) if e["leagueid"] not in done]
+    done = dict(store.db.execute("SELECT leagueid, stop FROM event_done"))
+    todo = [e for e in catalogue(store, cfg)                  # again if a later qualifier was collected by mistake
+            if e["leagueid"] not in done or (e.get("until") and done[e["leagueid"]] > e["until"])]
     listed = [e for e in todo if e["kind"] != "Other top events"]
     if listed:
         ids = ",".join(str(e["leagueid"]) for e in listed)
@@ -87,7 +102,7 @@ def pull(api, store, cfg, now, scenes_for, log=print):
                 times = [r[0] for r in store.db.execute("SELECT start_time FROM matches WHERE leagueid=?", (lid,))]
                 conds.append((lid, min(times), max(times), False))
             elif found.get(lid):
-                start, stop = main_stage([r["start_time"] for r in found[lid]])
+                start, stop = main_stage([r["start_time"] for r in found[lid] if r["start_time"] <= (e.get("until") or now)])
                 keep += [r for r in found[lid] if start <= r["start_time"] <= stop]
                 conds.append((lid, start, stop, True))
         if not conds:
@@ -113,16 +128,16 @@ def pull_bans(api, store, within):
 # ---- statistics ------------------------------------------------------------------
 
 def champion(m):
-    """(winner id, runner-up id): the last series that was played to its end."""
-    m = m.assign(key=np.where(m.series_id.fillna(0) > 0, m.series_id, -m.match_id))
-    for _, g in reversed(list(m.sort_values("start_time").groupby("key", sort=False))):
-        need = {0: 1, 1: 2, 2: 3}.get(g.series_type.iloc[0])
-        wins = pd.Series(np.where(g.radiant_win == 1, g.radiant_team_id, g.dire_team_id)).value_counts()
-        if need and wins.iloc[0] >= need and need > 1:
-            top = int(wins.index[0])
-            pair = {int(g.radiant_team_id.iloc[0]), int(g.dire_team_id.iloc[0])}
-            return top, next(iter(pair - {top}))
-    return None, None
+    """(winner id, runner-up id). Whoever wins a tournament also wins its last map."""
+    g = m.loc[m.start_time.idxmax()]
+    a, b = int(g.radiant_team_id), int(g.dire_team_id)
+    return (a, b) if g.radiant_win else (b, a)
+
+
+def without_all_stars(m):
+    """Drop show matches: maps between two teams that played nothing else at the event."""
+    n = pd.concat([m.radiant_team_id, m.dire_team_id]).value_counts()
+    return m[(m.radiant_team_id.map(n) > 1) | (m.dire_team_id.map(n) > 1)]
 
 
 def leaders(pm, people, team_names, min_maps):
@@ -135,10 +150,11 @@ def leaders(pm, people, team_names, min_maps):
     s, team = g[["kills", "deaths", "assists"]].sum(), g.team.agg(lambda x: x.mode().iloc[0])
     a = g[["kills", "assists", "gold_per_min", "xp_per_min", "dmg_min", "kp", "last_hits"]].mean()
     won, best = g.won.sum(), g.kills.max()
+    num = scenarios.number                             # early events lack some statistics
     return [{"id": int(p), "name": people.get(p, str(p)), "team": team_names.get(int(team[p]), ""), "maps": int(k), "won": int(won[p]),
-             "kda": round(float((s.kills[p] + s.assists[p]) / max(1, s.deaths[p])), 2), "kills": round(float(a.kills[p]), 1),
-             "assists": round(float(a.assists[p]), 1), "gpm": round(float(a.gold_per_min[p])), "xpm": round(float(a.xp_per_min[p])),
-             "dmg": round(float(a.dmg_min[p])), "kp": None if pd.isna(a.kp[p]) else round(float(a.kp[p])), "best": int(best[p])}
+             "kda": num((s.kills[p] + s.assists[p]) / max(1, s.deaths[p]), 2), "kills": num(a.kills[p], 1),
+             "assists": num(a.assists[p], 1), "gpm": num(a.gold_per_min[p]), "xpm": num(a.xp_per_min[p]),
+             "dmg": num(a.dmg_min[p]), "kp": num(a.kp[p]), "best": num(best[p])}
             for p, k in n.items()]
 
 
@@ -158,14 +174,14 @@ def describe(e, m, pm, scenes, fights, bans, names, people, heroes):
                        m.assign(w=1 - m.radiant_win)[["dire_team_id", "w"]].set_axis(["team", "won"], axis=1)])
     record = sides.groupby("team").won.agg(["size", "sum"])
     f = scenarios.fight_rows(fights, m) if len(fights) else pd.DataFrame()
-    by_team = f.groupby("team").won_fight.agg(["size", "sum"]) if len(f) else pd.DataFrame(columns=["size", "sum"])
+    by_team = f.groupby("team").won_fight.agg(["count", "sum"]) if len(f) else pd.DataFrame(columns=["count", "sum"])
     out = {"id": e["leagueid"], "kind": e["kind"], "name": e["name"], "start": int(m.start_time.min()), "stop": int(m.start_time.max()),
            "maps": total, "champion": names.get(champ) or (f"Team {champ}" if champ else None),
            "second": names.get(second) or (f"Team {second}" if second else None),
            "minutes": round(float(m.duration.mean() / 60), 1), "radiant": round(100 * float(m.radiant_win.mean()), 1),
            "kills": round(float(kills.mean()), 1), "heroes": table, "picked": int((picks.n > 0).sum()),
            "teams": [{"id": int(t), "name": names.get(int(t), f"Team {int(t)}"), "maps": int(r["size"]), "won": int(r["sum"]),
-                      "fights": int(by_team["size"].get(t, 0)), "fights_won": int(by_team["sum"].get(t, 0))}
+                      "fights": int(by_team["count"].get(t, 0)), "fights_won": int(by_team["sum"].get(t, 0))}
                      for t, r in record.iterrows()],
            "players": sorted(leaders(pm, people, names, max(5, total // 20)), key=lambda p: -p["kda"])}
     if len(scenes):
@@ -181,6 +197,33 @@ def describe(e, m, pm, scenes, fights, bans, names, people, heroes):
         out["first_fight"] = scenarios.number(one.groupby("match_id").start.min().median())
     out["records"] = records(m, pm, scenes, kills, names, people, heroes)
     return out
+
+
+def build(store, cfg, names, people, heroes, log=print):
+    """Statistics for every collected event, newest first."""
+    out, newest = [], store.one("SELECT MAX(start_time) FROM matches") or 0
+    spans = {r[0]: (r[1], r[2]) for r in store.db.execute("SELECT * FROM event_done")}
+    for e in catalogue(store, cfg):
+        lid = e["leagueid"]
+        m = store.frame("""SELECT * FROM matches WHERE leagueid=? AND radiant_win IS NOT NULL AND duration > 0
+                           AND radiant_team_id > 0 AND dire_team_id > 0""", (lid,))
+        if len(m) < 25:
+            continue
+        a, b = spans.get(lid) or main_stage(m.start_time)
+        m = without_all_stars(m[(m.start_time >= a) & (m.start_time <= b)]).reset_index(drop=True)
+        m["patch"] = ""
+        ids = m.match_id
+        pm = details.derive(store, m)
+        if pm.empty or len(m) < 25:
+            continue
+        sc = scenarios.load_scenes(store, m, dict.fromkeys(ids, .5))
+        bans = [json.loads(x) for i, x in store.db.execute("SELECT match_id, bans FROM bans WHERE match_id BETWEEN ? AND ?",
+                                                          (int(ids.min()), int(ids.max()))) if i in set(ids)]
+        d = describe(e, m, pm, sc, scenarios.load_fights(store, ids), bans,
+                     names_then(cfg, names, b), people, heroes)
+        d["live"] = int(newest) - d["stop"] < 3 * DAY          # may still be under way
+        out.append(d)
+    return sorted(out, key=lambda d: -d["start"])
 
 
 def records(m, pm, scenes, kills, names, people, heroes):

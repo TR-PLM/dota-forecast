@@ -134,6 +134,8 @@ function matchup(el){
   ${T?`<details class="step"><summary>Add the draft</summary><p class="quiet" id="dn"></p><div id="dr" class="draft"></div></details>`:""}
   ${L?`<h3>Breakpoints: how big a lead has to be</h3><p class="quiet">Gold lead that has won 60%, 75% and 90% of maps at each point, between any two teams. The last column shows maps turned around from 5,000 gold or more behind.</p>
   ${block("Breakpoints",`<table><tr><th class="t">Minute</th><th>60%</th><th>75%</th><th>90%</th><th>Turned around from 5k behind</th></tr>${L.map(m=>`<tr><td class="t">${m.minute}</td>${m.breaks.map(b=>`<td>${b.toFixed(1)}k</td>`).join("")}<td>${m.comeback[1]>=20?`${pct(m.comeback[0]/m.comeback[1])} of ${m.comeback[1].toLocaleString("en-GB")}`:"too few"}</td></tr>`).join("")}</table>`)}`:""}
+  ${X.fights?`<h3>What a teamfight is worth</h3><p class="quiet">Teamfights in the last ${D.player_days} days by when they started. Teams that are already ahead win more fights, so the last column is not the effect of the fight alone.</p>
+  ${block("Teamfights",`<table><tr><th class="t">Started</th><th>Per map</th><th>Usual gold swing</th><th>Fight winner won the map</th></tr>${X.fights.by_window.map((w,i,a)=>w[1]?`<tr><td class="t">${i===a.length-1?w[0]+" min or later":w[0]+" to "+(w[0]+5)+" min"}</td><td>${X.fights.windows[w[0]/5]??""}</td><td>${w[2].toLocaleString("en-GB")}</td><td>${pct(w[3]/w[1])}</td></tr>`:"").join("")}</table>`)}`:""}
   ${X.league?`<h3>Match length</h3><p class="quiet">How teams given at least 60% before the map did, by how long it lasted. A length is only known afterwards, so this describes maps rather than predicting them.</p>
   ${block("Match length",`<table><tr><th class="t">Length</th><th>Maps</th><th>Expected</th><th>Favourite won</th></tr>${X.league.favourites.map((f,i)=>f[0]?`<tr><td class="t">${LEN[i]}</td><td>${f[0]}</td><td>${f[2]}%</td><td>${pct(f[1]/f[0])}</td></tr>`:"").join("")}</table>`)}`:""}
   ${X.familiarity.length?`<h3>Knowing the hero</h3><p class="quiet">Win rate against expectation, by how many professional maps the player already had on that hero. Established players only. If the margin is larger than the difference, treat it as no difference.</p>
@@ -170,11 +172,21 @@ function windowChart(v,usual,label){
   ${usual[i]==null?"":`<line x1="${i*step+8}" x2="${(i+1)*step-8}" y1="${y(usual[i])}" y2="${y(usual[i])}" stroke="var(--ink)" stroke-width="2.5"/>`}<text x="${(i+.5)*step}" y="${Math.min(y(x),y(usual[i]??0))-7}" text-anchor="middle">${x.toFixed(1)}</text></g>`).join("")}
   ${v.map((_,i)=>`<text x="${(i+.5)*step}" y="${B0+20}" text-anchor="middle">${i*5}-${i*5+5}</text>`).join("")}</svg>`;
 }
+function fightBlock(f){
+  const U=D.scenarios.fights;if(!f||!U)return"";
+  const of=v=>v[1]?`${pct(v[0]/v[1])} of ${v[1]}`:"none",row=(n,a,u)=>`<tr><td class="t">${n}</td><td>${a}</td><td>${u}</td></tr>`;
+  return`<h3>Teamfights</h3><p class="quiet">Teamfights per map in each five-minute window. A teamfight is at least three deaths close together. The line marks the average map.</p>${windowChart(f.windows,U.windows,"Teamfights")}
+  ${block("Teamfights",`<table><tr><th class="t"></th><th>This team</th><th>Average</th></tr>${row("Teamfights per map",f.per_map,U.per_map)}${row("First teamfight, usual time",f.first==null?"none":time(f.first),time(U.first))}
+  ${row("Won the first teamfight",of(f.first_won),"50%")}${row("Won the map after winning it",of(f.map_after_first),of(U.map_after_first))}${row("Won the map after losing it",of(f.map_after_loss),of(U.map_after_loss))}
+  ${["Fights won before 20 min","Fights won from 20 to 35 min","Fights won after 35 min"].map((n,i)=>row(n,of(f.phases[i]),"50%")).join("")}
+  ${row("Fights won near Roshan",of(f.at_rosh),"50%")}${row("Won fights that led to a building or Roshan",of(f.converted),of(U.converted))}</table>`)}`;
+}
 function playbook(b){
   if(!b||!D.scenarios.league)return"";
   const U=D.scenarios.league,of=v=>v[1]?`${pct(v[0]/v[1])} of ${v[1]}`:"none",c=(n,a,u)=>a==null?"":`<tr><td class="t">${n}</td><td>${a}</td><td>${u??""}</td></tr>`,w=b.busiest;
   return`<h3>When they fight</h3><p class="quiet">Kills per map in each five-minute window. The line marks the average team.${w&&w[0]>=.25?` They stand out most from ${w[1]*5} to ${w[1]*5+5} minutes, with ${w[0].toFixed(1)} more kills than usual.`:" No window stands out from other teams."}</p>${windowChart(b.kills,U.kills,"Kills")}
   <h3>When they buy smokes</h3><p class="quiet">Smokes of Deceit bought per map, a sign of when they look to gank or contest. The line marks the average team.</p>${windowChart(b.smokes,U.smokes,"Smokes")}
+  ${fightBlock(b.fights)}
   <h3>Objectives and closing</h3>${block("Objectives",`<table><tr><th class="t"></th><th>This team</th><th>Average team</th></tr>
   ${c("First Roshan, usual time",b.roshan&&`${time(b.roshan[1])} (${time(b.roshan[0])} to ${time(b.roshan[2])})`,U.roshan&&time(U.roshan[1]))}
   ${c("Takes the first Roshan",b.rosh_first!=null?b.rosh_first+"%":null,"50%")}${c("Roshans per map",b.rosh_n,U.rosh_n)}
@@ -185,15 +197,15 @@ function playbook(b){
   <h3>Results by match length</h3>${block("Match length",`<table><tr><th class="t">Length</th><th>Won</th><th>Against expectation</th></tr>${b.length.map((x,i)=>x[0]?`<tr><td class="t">${LEN[i]}</td><td>${pct(x[1]/x[0])} of ${x[0]}</td><td>${x[2]==null?"too few":pts(x[2])+" pts"}</td></tr>`:"").join("")}</table>`)}
   ${b.comfort&&b.comfort.length?`<h3>Heroes they know best</h3><p class="quiet">Professional maps by the current five. The last column is win rate beyond what their ratings predict, pulled toward zero for small samples.</p>${block("Comfort heroes",`<table><tr><th class="t">Hero</th><th class="t">Player</th><th>Maps</th><th>Beyond expectation</th></tr>${b.comfort.map(x=>`<tr><td class="t">${esc(x[0])}</td><td class="t">${esc(x[1])}</td><td>${x[2]}</td><td>${pts(x[3])} pts</td></tr>`).join("")}</table>`)}`:""}`;
 }
-function table(el,cols,rows,open,start){
-  let key=start,desc=true,q="",limit=50;
+function table(el,cols,rows,open,start,limit=50){
+  let key=start,desc=true,q="";
   const box=document.createElement("div");el.append(box);
   const paint=()=>{
     const c=cols.find(c=>c.k===key);
     const v=rows.filter(r=>!q||(r.name+" "+(r.team||"")+" "+(r.lineup||[]).join(" ")).toLowerCase().includes(q))
       .sort((a,b)=>{const x=c.v(a),y=c.v(b);if(x==null||y==null)return(x==null)-(y==null);return(typeof x==="string"?x.localeCompare(y):x-y)*(desc?-1:1)});
     box.innerHTML=`<div class="scroll" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${cols.map(c=>`<th class="${c.t?"t":""}" ${c.k===key?`aria-sort="${desc?"descending":"ascending"}"`:""}><button data-k="${c.k}" title="${esc(c.h||"")}">${c.n}</button></th>`).join("")}</tr></thead>
-    <tbody>${v.slice(0,limit).map(r=>`<tr>${cols.map((c,i)=>`<td class="${c.t?"t":""}">${i?c.f(r):`<button data-id="${r.id}">${esc(r.name)}</button>`}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <tbody>${v.slice(0,limit).map(r=>`<tr>${cols.map((c,i)=>`<td class="${c.t?"t":""}">${i?c.f(r):open?`<button data-id="${r.id}">${esc(r.name)}</button>`:esc(r.name)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
     ${v.length?"":"<p>No match for that search.</p>"}${v.length>limit?`<p><button class="close" style="float:none;margin-top:12px" data-more>Show all ${v.length}</button></p>`:""}`;
   };
   box.onclick=e=>{const b=e.target.closest("button");if(!b)return;
@@ -270,6 +282,39 @@ const heroBox=(h,w)=>show(h.name,`<p class="quiet">${esc(w.label)}: ${h.maps} ma
   ${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Ahead / behind</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${i[8]&&i[9]?time(i[8])+" / "+time(i[9]):""}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}
   <h3>Common build orders</h3><p class="quiet">First three big items, leaving out boots.</p>
   ${h.builds.length?block("Build orders",`<table><tr><th class="t">Build</th><th>Maps</th><th>Won</th><th>Complete by</th></tr>${h.builds.map(b=>`<tr><td class="t" style="white-space:normal;min-width:220px">${b[0].map(esc).join(", then ")}</td><td>${b[1]}</td><td>${pct(b[2]/b[1])}</td><td>${time(b[3])}</td></tr>`).join("")}</table>`):"<p>No build order has been repeated often enough yet.</p>"}`,[]);
+let EV;
+async function tournaments(el){
+  if(!EV){el.innerHTML="<h2>Tournaments</h2><p>Loading</p>";
+    try{EV=D.events||await(await fetch("events.json?"+D.generated)).json()}catch{el.innerHTML="<h2>Tournaments</h2><p>Tournament data did not load. Reload the page to try again.</p>";return}}
+  if(!EV.length){el.innerHTML="<h2>Tournaments</h2><p>No tournaments have been collected yet.</p>";return}
+  const kinds=["The International","Majors","Other top events"].filter(k=>EV.some(e=>e.kind===k)),first=EV.find(e=>e.kind==="The International")||EV[0];
+  el.innerHTML=`<h2>Tournaments</h2><p class="quiet">Main stages only. Qualifiers are left out.</p><div class="tools"><label>Tournament<select id="ev">${kinds.map(k=>`<optgroup label="${k}">${EV.filter(e=>e.kind===k).map(e=>`<option value="${e.id}" ${e===first?"selected":""}>${esc(e.name)}</option>`).join("")}</optgroup>`).join("")}</select></label></div><div id="eo"></div><div id="ey"></div>`;
+  $("#ev").onchange=e=>showEvent(EV.find(x=>x.id===+e.target.value));showEvent(first);trend(kinds);
+}
+function showEvent(e){
+  const f=[[esc(e.champion||"Not settled"),e.live?"won the latest map":"champion"],[esc(e.second||"Not settled"),e.live?"lost the latest map":"runner-up"],[e.maps,"maps"],[e.minutes+" min","average map"],[e.kills,"kills per map"],[e.radiant+"%","won by Radiant"]];
+  if(e.first_fight)f.push([time(e.first_fight),"usual first teamfight"],[e.fights_map,"teamfights per map"]);
+  if(e.roshan)f.push([time(e.roshan),"usual first Roshan"]);
+  const rec=r=>r[1]==="clock"?time(r[2]):r[2].toLocaleString("en-GB")+(r[1]==="gold"?" gold down":"");
+  $("#eo").innerHTML=`<h3>${esc(e.name)}</h3><p class="quiet">${long(e.start)} to ${long(e.stop)}</p><div class="facts">${f.map(x=>fact(...x)).join("")}</div>
+  ${e.fights?`<h3>When teams fought</h3><p class="quiet">Teamfights per map in each five-minute window. The line marks the average of all events here.</p><div style="max-width:680px">${windowChart(e.fights,usualFights(),"Teamfights")}</div>`:""}
+  <h3>Heroes</h3><p class="quiet">Contested is the share of maps where the hero was picked or banned.</p><div id="eh"></div>
+  <h3>Teams</h3><div id="et"></div><h3>Players</h3><p class="quiet">Averages for players with enough maps at the event.</p><div id="ep"></div>
+  <h3>Records</h3>${block("Records",`<table>${e.records.map(r=>`<tr><td class="t">${r[0]}</td><td>${rec(r)}</td><td class="t"><a href="https://www.opendota.com/matches/${r[4]}">${esc(r[3])}</a></td></tr>`).join("")}</table>`)}`;
+  const won={k:"rate",n:"Won",v:r=>(r.picks??r.maps)?r.won/(r.picks??r.maps):null,f:r=>(r.picks??r.maps)?pct(r.won/(r.picks??r.maps)):""},c=(k,n,d=0)=>N(k,n,v=>v==null?"":v.toFixed(d));
+  table($("#eh"),[{k:"name",n:"Hero",t:1,v:r=>r.name},N("contested","Contested",v=>v+"%"),N("picks","Picks"),N("bans","Bans",v=>v??"not recorded"),won],e.heroes,null,"contested",15);
+  table($("#et"),[{k:"name",n:"Team",t:1,v:r=>r.name},N("maps","Maps"),won,...(e.fights?[{k:"fw",n:"Teamfights won",v:r=>r.fights?r.fights_won/r.fights:null,f:r=>r.fights?`${pct(r.fights_won/r.fights)} of ${r.fights}`:""}]:[])],e.teams,null,"maps",20);
+  table($("#ep"),[{k:"name",n:"Player",t:1,v:r=>r.name},{k:"team",n:"Team",t:1,v:r=>r.team,f:r=>esc(r.team)},N("maps","Maps"),won,c("kda","KDA",2),c("kills","Kills",1),c("assists","Assists",1),N("kp","Kill part.",v=>v==null?"":v+"%"),c("gpm","Gold/min"),c("xpm","XP/min"),c("dmg","Hero damage/min"),N("best","Most in a map",null,"Most kills in one map")],e.players,null,"kda",15);
+}
+function usualFights(){const x=EV.filter(e=>e.fights);return Array.from({length:8},(_,i)=>{const v=x.map(e=>[e.fights[i],e.maps]).filter(p=>p[0]!=null);return v.length?v.reduce((s,p)=>s+p[0]*p[1],0)/v.reduce((s,p)=>s+p[1],0):null}).map(v=>v==null?null:+v.toFixed(2))}
+function trend(kinds){
+  const M=[["minutes","Average map, minutes",1],["kills","Kills per map",1],["fights_map","Teamfights per map",1],["first_fight","First teamfight, minutes",1,60],["roshan","First Roshan, minutes",1,60],["radiant","Won by Radiant, %",0],["picked","Different heroes picked",0]];
+  $("#ey").innerHTML=`<h2 style="margin-top:40px">Across the years</h2><div class="tools"><label>Tournaments<select id="yk">${kinds.map(k=>`<option>${k}</option>`).join("")}</select></label><label>Measure<select id="ym">${M.map((m,i)=>`<option value="${i}">${m[1]}</option>`).join("")}</select></label></div><p class="quiet">Patches change the game a lot between events, so compare styles rather than skill.</p><div id="yo"></div>`;
+  const draw=()=>{const m=M[$("#ym").value],rows=EV.filter(e=>e.kind===$("#yk").value&&!e.live).sort((a,b)=>a.start-b.start),val=e=>e[m[0]]==null?null:e[m[0]]/(m[3]||1),v=rows.map(val);
+    const top=Math.max(...v.map(x=>x||0))*1.05||1,most=e=>e.heroes.slice(0,3).map(h=>`${h.name} ${h.contested}%`).join(", ");
+    $("#yo").innerHTML=block("Across the years",`<table><tr><th class="t">Tournament</th><th class="t">${m[1]}</th><th class="t">Champion</th><th class="t">Most contested</th></tr>${rows.map((e,i)=>`<tr><td class="t">${esc(e.name)}</td><td class="t">${v[i]==null?"not recorded":`<span class="bar" aria-hidden="true" style="width:120px"><i style="width:${100*v[i]/top}%"></i></span>${v[i].toFixed(m[2])}`}</td><td class="t">${esc(e.champion||"")}</td><td class="t"><span style="display:block;min-width:230px">${esc(most(e))}</span></td></tr>`).join("")}</table>`)};
+  $("#yk").onchange=$("#ym").onchange=draw;draw();
+}
 const fact=(b,s)=>`<div><b>${b}</b>${s}</div>`;
 function track(el){
   const k=D.track,b=D.backtest;
@@ -290,10 +335,11 @@ function liveTest(){
   const t=D.scenarios.live&&D.scenarios.live.tested;if(!t||!t.length)return"";
   return`<h3>In-game odds</h3><p class="quiet">Tested on the latest 150 days, trained only on earlier maps. Log loss, lower is better.</p>${block("In-game test",`<table><tr><th class="t">Minute</th><th>Maps</th><th>Gold lead only</th><th>Full state</th><th>Leader called right</th></tr>${t.map(x=>`<tr><td class="t">${x.minute}</td><td>${x.n}</td><td>${x.lead_only.log_loss.toFixed(3)}</td><td>${x.state.log_loss.toFixed(3)}</td><td>${pct(x.state.accuracy)}</td></tr>`).join("")}</table>`)}`;
 }
-const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["record","Track record",track]];
+const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["events","Tournaments",tournaments],["record","Track record",track]];
 function go(id,push){
   if(!TABS.some(t=>t[0]===id))id="forecasts";
   for(const[t]of TABS){$("#"+t).hidden=t!==id;const b=$("#tab-"+t);b.setAttribute("aria-selected",t===id);b.tabIndex=t===id?0:-1}
+  if(id==="events"&&!EV)tournaments($("#events"));
   if(push)try{history.replaceState(null,"","#"+id)}catch{}
 }
 async function start(){
@@ -303,9 +349,9 @@ async function start(){
   $("#sub").textContent=`Win chances for professional teams, from ${D.maps_rated.toLocaleString("en-GB")} rated maps. Updated ${date(D.generated,{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})}.`;
   $("#nav").innerHTML=TABS.map(([i,n])=>`<button role="tab" id="tab-${i}" aria-controls="${i}">${n}</button>`).join("");
   $("#main").innerHTML=TABS.map(([i])=>`<section role="tabpanel" id="${i}" aria-labelledby="tab-${i}"></section>`).join("");
-  for(const[i,,f]of TABS){f($("#"+i));$("#tab-"+i).onclick=()=>go(i,true)}
+  for(const[i,,f]of TABS){if(i!=="events")f($("#"+i));$("#tab-"+i).onclick=()=>go(i,true)}
   $("#nav").onkeydown=e=>{const i=TABS.findIndex(t=>$("#tab-"+t[0]).tabIndex===0),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const t=TABS[(i+d+TABS.length)%TABS.length][0];go(t,true);$("#tab-"+t).focus()}};
-  $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="forecasts.csv">every forecast</a>.`;
+  $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="tournament_heroes.csv">tournament heroes</a>, <a href="tournament_players.csv">tournament players</a>, <a href="forecasts.csv">every forecast</a>.`;
   go(location.hash.slice(1));
 }
 start();
