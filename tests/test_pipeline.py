@@ -154,6 +154,12 @@ class FakeApi:
             raise QueryTimeout("statement timeout")
         self.windows += 1
         got = [m for m in self.rows if a <= m["start_time"] < b]
+        if "radiant_gold_adv" in q:
+            return [{"match_id": m["match_id"], "gold": [0, 100, -50]} for m in got]
+        if "objectives" in q:
+            return [{"match_id": m["match_id"], "t": 1200, "type": "CHAT_MESSAGE_ROSHAN_KILL", "key": None, "team": 2} for m in got]
+        if "kills_log" in q:
+            return [{"match_id": m["match_id"], "radiant": True, "smoke": False, "win": 2, "n": "3"} for m in got]
         if "purchase_log" in q:
             return [{"match_id": m["match_id"], "player_slot": 0, "item": "blink", "t": 700} for m in got]
         if "player_matches" in q:
@@ -184,13 +190,15 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     assert full >= 90
     assert st.one("SELECT COUNT(*) FROM player_matches") == full * 10
     assert st.one("SELECT COUNT(*) FROM purchases") == full
+    assert st.one("SELECT COUNT(*) FROM scenes") == full
+    assert st.db.execute("SELECT events, kills_r FROM scenes").fetchone() == ('[[1200,"Rr"]]', "[0,0,3]")
     assert [r[0] for r in st.db.execute("SELECT item FROM items")] == ["blink"]
     monkeypatch.setattr(ingest.time, "time", lambda: END)
     ingest.pull_reference(api, st, lambda *_: None)
     assert dict(st.db.execute("SELECT account_id, name FROM players WHERE account_id < 3")) == {1: "Known", 2: "steam2"}
     again = FakeApi(END)
     ingest.run(again, st, c, now=END, log=lambda *_: None)
-    assert st.one("SELECT COUNT(*) FROM matches") == full and again.windows <= 4
+    assert st.one("SELECT COUNT(*) FROM matches") == full and again.windows <= 6
 
 
 def test_streamer_leagues_are_left_out(league):
@@ -198,6 +206,16 @@ def test_streamer_leagues_are_left_out(league):
     st.upsert("matches", [dict(match_id=1, start_time=END, duration=9, radiant_win=1, radiant_team_id=100, dire_team_id=101,
                                series_id=0, series_type=0, leagueid=3, radiant_score=0, dire_score=0)])
     assert 1 not in set(load_maps(st, config.load(ROOT / "config.toml")).match_id)
+
+
+def test_timeline_rows():
+    ev = [{"match_id": 1, "t": 900, "type": "building_kill", "key": "npc_dota_goodguys_tower1_mid", "team": None},
+          {"match_id": 1, "t": 800, "type": "CHAT_MESSAGE_MINIBOSS_KILL", "key": None, "team": 3},
+          {"match_id": 1, "t": 950, "type": "building_kill", "key": "npc_dota_badguys_melee_rax_bot", "team": None}]
+    n = [{"match_id": 1, "radiant": False, "smoke": True, "win": 1, "n": "2"}, {"match_id": 1, "radiant": False, "smoke": True, "win": 0, "n": 1}]
+    row, = ingest.build_scenes([{"match_id": 1, "gold": [0, 5]}, {"match_id": 2, "gold": None}], ev, n)
+    assert json.loads(row["events"]) == [[800, "Td"], [900, "tower1d"], [950, "meleer"]]
+    assert json.loads(row["smokes_d"]) == [1, 2] and row["kills_r"] == "[]"
 
 
 def test_single_match_reply_gives_the_same_columns():
