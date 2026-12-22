@@ -2,9 +2,10 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from dotacast import backtest, config, demo, details, fixtures, forecast, ingest, publish, scenarios, signals
+from dotacast import backtest, config, demo, details, events, fixtures, forecast, ingest, publish, scenarios, signals
 from dotacast.model import fit, predict_map, series, usable
 from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
 from dotacast.ratings import FEATURES, Ratings, replay
@@ -289,7 +290,48 @@ def test_scenarios(league, cfg):
     assert sum(x[0] for x in book["length"]) == book["maps"]
 
 
+def test_fights_add_up():
+    import pandas as pd
+    m = pd.DataFrame([dict(match_id=1, radiant_team_id=10, dire_team_id=20, radiant_win=1, duration=2400)])
+    fights = {1: [[600, 630, 1, 3, 900, 5, 5, 0], [1200, 1230, 2, 2, -400, 5, 5, 0]]}
+    f = scenarios.fight_rows(fights, m, {1: [[700, "tower1r"], [1250, "Rd"]]})
+    r, d = f[f.team == 10], f[f.team == 20]
+    assert list(r.won_fight) == [1, 0] and list(d.won_fight) == [0, 1]        # equal deaths: gold decides
+    assert list(r.took) == [True, False] and list(d.took) == [False, True] and list(r.near_rosh) == [False, True]
+
+
+def test_event_statistics(league, cfg):
+    st, maps, _, _, _ = league
+    m = maps.tail(60).reset_index(drop=True)
+    st.upsert("bans", [{"match_id": int(i), "bans": "[[1,0],[2,1]]"} for i in m.match_id])
+    names = dict(st.db.execute("SELECT team_id, name FROM teams"))
+    pm = details.derive(st, m)
+    sc = scenarios.load_scenes(st, m, dict.fromkeys(m.match_id, .5))
+    d = events.describe({"leagueid": 1, "kind": "Majors", "name": "Demo"}, m, pm, sc, scenarios.load_fights(st, m.match_id),
+                        [[[1, 0], [2, 1]]] * len(m), names, {}, {})
+    assert sum(h["picks"] for h in d["heroes"]) == 600 and sum(t["won"] for t in d["teams"]) == 60
+    assert d["champion"] and d["champion"] != d["second"]
+    longest = next(r for r in d["records"] if r[0] == "Longest map")
+    assert longest[2] == m.duration.max()
+    st.db.execute("DELETE FROM bans")
+
+
+def test_main_stage_ignores_qualifiers():
+    day = 86400
+    qualifier, main = [i * 3600 for i in range(60)], [60 * day + i * 3600 for i in range(100)]
+    assert events.main_stage(qualifier + main) == (main[0], main[-1])
+    assert events.main_stage(main + [main[-1] + 20 * day]) == (main[0], main[-1])      # a stray later map is ignored
+
+
 # ---- fixtures, forecasts, grading ------------------------------------------------
+
+def test_old_names_and_show_matches(cfg):
+    then = events.names_then(cfg, {39: "Now", 2163: "Team Liquid"}, events.day("2015-08-09"))
+    assert then[39] == "Evil Geniuses" and then[2163] == "Team Liquid"
+    assert events.names_then(cfg, {39: "Now"}, events.day("2024-01-01"))[39] == "Now"
+    m = pd.DataFrame({"radiant_team_id": [1, 2, 8, 2], "dire_team_id": [2, 1, 9, 1], "radiant_win": [1, 1, 1, 0], "start_time": [1, 2, 3, 4]})
+    assert len(events.without_all_stars(m)) == 3 and events.champion(m) == (1, 2)
+
 
 def test_name_matching():
     assert fixtures.norm("Team Liquid") == fixtures.norm("liquid")
