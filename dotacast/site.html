@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dota 2 Forecast</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5/600.css">
+<style>
+:root{color-scheme:light;--bg:#e8edeb;--surface:#fff;--ink:#17241f;--ink2:#51625b;--line:#c9d3cf;--fav:#146c86;--fav-ink:#fff;--dog:#d3dcd8;--warn-bg:#ffe3a3;--warn-ink:#3d2c00}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13201d;--surface:#1b2b27;--ink:#e7efec;--ink2:#a0b3ac;--line:#34473f;--fav:#2f93b3;--fav-ink:#06181f;--dog:#33463f;--warn-bg:#5a4300;--warn-ink:#ffe9b8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 Barlow,"Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+h1,h2,h3,.name{font-family:"Barlow Condensed","Arial Narrow",Barlow,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:2.4rem}h2{font-size:1.7rem;margin-bottom:6px}h3{font-size:1.25rem;margin:22px 0 6px}
+p{max-width:68ch;margin:0 0 12px}.quiet{color:var(--ink2)}
+#demo{background:var(--warn-bg);color:var(--warn-ink);padding:10px 0;font-weight:600}
+header.wrap{padding-top:28px}
+nav{display:flex;gap:4px;overflow-x:auto;margin-top:18px;border-bottom:1px solid var(--line)}
+button,select,input{font:inherit;color:inherit}
+nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;cursor:pointer;white-space:nowrap;color:var(--ink2)}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--fav);font-weight:600}
+:focus-visible{outline:3px solid var(--fav);outline-offset:2px}
+main.wrap{padding-top:26px;padding-bottom:60px}section[hidden]{display:none}
+.day{margin:22px 0 8px}
+.match{background:var(--surface);padding:14px 16px;margin-bottom:8px}
+.sides{display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+.name{font-size:1.45rem;overflow-wrap:anywhere}.sides .name:last-child{text-align:right}
+/* The river: one bar, cut on the map's diagonal, where the chances meet. */
+.river{position:relative;height:38px;background:var(--dog);margin:8px 0;font-weight:600}
+.river i{position:absolute;inset:0;background:var(--fav)}
+.river span{position:absolute;top:0;line-height:38px;padding:0 12px}
+.river .l{left:0}.river .r{right:0}.river .on{color:var(--fav-ink)}
+.meta{display:flex;flex-wrap:wrap;gap:2px 18px;color:var(--ink2);font-size:.94rem}
+.tools{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+.tools label{display:grid;gap:3px;font-size:.94rem;color:var(--ink2)}
+input,select{background:var(--surface);border:1px solid var(--ink2);padding:8px 10px;color:var(--ink);min-width:0;max-width:100%}
+.scroll{overflow-x:auto;background:var(--surface)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:8px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+th{color:var(--ink2);font-weight:600;font-size:.94rem;vertical-align:bottom}
+th button{background:none;border:0;padding:0;font-weight:inherit;color:inherit;cursor:pointer}
+th[aria-sort] button{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.t{text-align:left}td button{background:none;border:0;padding:0;font-weight:600;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}
+dialog{border:0;background:var(--surface);color:var(--ink);padding:22px;width:min(760px,calc(100vw - 24px));max-height:88vh}
+dialog::backdrop{background:rgba(8,20,17,.6)}
+.bar{display:inline-block;width:72px;height:8px;background:var(--dog);vertical-align:middle;margin-right:8px}.bar i{display:block;height:100%;background:var(--fav)}
+.close{float:right;background:none;border:1px solid var(--ink2);padding:5px 12px;cursor:pointer}
+svg{display:block;width:100%;height:auto}svg text{fill:var(--ink2);font-size:13px;font-family:inherit}
+@media (max-width:560px){svg text{font-size:20px}}
+.tip{position:relative;min-height:1.5em;color:var(--ink2);font-size:.94rem}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:16px 0}
+.facts b{display:block;font-size:1.5rem;font-weight:600;line-height:1.2}
+a{color:inherit}footer.wrap{border-top:1px solid var(--line);padding-top:18px;padding-bottom:40px;color:var(--ink2);font-size:.94rem}
+</style>
+</head>
+<body>
+<div id="demo" hidden><div class="wrap">Demo. Every team, player and result here is invented. It shows how the site works, not how well Dota 2 can be predicted.</div></div>
+<header class="wrap"><h1 id="title">Dota 2 Forecast</h1><p class="quiet" id="sub">Loading</p>
+<nav role="tablist" id="nav"></nav></header>
+<main class="wrap" id="main"></main>
+<footer class="wrap" id="foot"></footer>
+<dialog id="box" aria-labelledby="boxname"></dialog>
+<script type="application/json" id="data">null</script>
+<script>
+"use strict";
+const $=(s,r=document)=>r.querySelector(s);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct=(p,d=0)=>(100*p).toFixed(d)+"%";
+// never print 0% or 100%: nothing here is certain
+const chance=p=>p>.99?"over 99%":p<.01?"under 1%":pct(p);
+const sign=v=>v==null?"new":(v>0?"+":v<0?"\u2212":"")+Math.abs(v).toFixed(0);
+const date=(t,o)=>new Date(t*1000).toLocaleString("en-GB",o);
+const day=t=>date(t,{weekday:"long",day:"numeric",month:"long"}),clock=t=>date(t,{hour:"2-digit",minute:"2-digit"});
+const short=t=>date(t,{day:"numeric",month:"short"});
+const long=t=>date(t,{day:"numeric",month:"short",year:"numeric"});
+let D;
+
+function river(a,draw,b,label){
+  const cut=100*(a+draw/2),fav=a>=b,s=9;
+  const shape=fav?`polygon(0 0,calc(${cut}% + ${s}px) 0,calc(${cut}% - ${s}px) 100%,0 100%)`
+                 :`polygon(calc(${cut}% + ${s}px) 0,100% 0,100% 100%,calc(${cut}% - ${s}px) 100%)`;
+  return `<div class="river" role="img" aria-label="${esc(label)}"><i style="clip-path:${shape}"></i>
+  <span class="l ${fav?"on":""}">${chance(a)}</span><span class="r ${fav?"":"on"}">${chance(b)}</span></div>`;
+}
+function matchCard(m){
+  return `<article class="match"><div class="sides"><span class="name">${esc(m.name_a)}</span><span class="name">${esc(m.name_b)}</span></div>
+  ${river(m.p_a,m.p_draw,m.p_b,`${m.name_a} ${chance(m.p_a)}, ${m.name_b} ${chance(m.p_b)}`)}
+  <div class="meta"><span>${clock(m.start)}</span><span>Best of ${m.best_of}</span><span>${esc(m.event)}</span>
+  ${m.p_draw?`<span>1-1 draw ${chance(m.p_draw)}</span>`:""}<span>Single map ${chance(m.p_map)} for ${esc(m.name_a)}</span></div></article>`;
+}
+function forecasts(el){
+  let h=`<h2>Upcoming series</h2><p class="quiet">Chance of winning the series. Times are in your time zone.</p>`,d="";
+  if(!D.upcoming.length)h+=`<p>No forecasts are open. They appear when a fixture is announced between two teams with at least ten rated maps each.</p>`;
+  for(const m of D.upcoming){const x=day(m.start);if(x!==d){h+=`<h3 class="day">${x}</h3>`;d=x}h+=matchCard(m)}
+  if(D.skipped.length)h+=`<h3>Fixtures without a forecast</h3><ul>${D.skipped.map(s=>`<li>${esc(s.a)} v ${esc(s.b)}: ${esc(s.why)}</li>`).join("")}</ul>`;
+  el.innerHTML=h;
+}
+function seriesP(p,n){
+  if(n===2)return[p*p,2*p*(1-p),(1-p)**2];
+  const need=(n>>1)+1;let a=0,c=1;
+  for(let k=0;k<need;k++){a+=c*p**need*(1-p)**k;c=c*(need+k)/(k+1)}
+  return[a,0,1-a];
+}
+function matchup(el){
+  const M=D.matchup,nm=Object.fromEntries(D.teams.map(t=>[t.id,t.name]));
+  if(M.ids.length<2){el.innerHTML="<h2>Any matchup</h2><p>Not enough active teams yet.</p>";return}
+  const order=M.ids.map((id,i)=>[nm[id],i]).sort((x,y)=>x[0].localeCompare(y[0]));
+  const opts=k=>order.map(([n,i])=>`<option value="${i}" ${i===k?"selected":""}>${esc(n)}</option>`).join("");
+  el.innerHTML=`<h2>Any matchup</h2><p class="quiet">Pick two teams for a hypothetical series with their latest lineups.</p>
+  <div class="tools"><label>First team<select id="ma">${opts(0)}</select></label><label>Second team<select id="mb">${opts(1)}</select></label>
+  <label>Format<select id="mn"><option value="1">Best of 1</option><option value="2">Best of 2</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select></label></div><div id="mo" aria-live="polite"></div>`;
+  const draw=()=>{const a=+$("#ma").value,b=+$("#mb").value,n=+$("#mn").value;
+    if(a===b){$("#mo").innerHTML="<p>Choose two different teams.</p>";return}
+    const p=M.p[a][b],[x,d,y]=seriesP(p,n),A=nm[M.ids[a]],B=nm[M.ids[b]];
+    $("#mo").innerHTML=`<article class="match"><div class="sides"><span class="name">${esc(A)}</span><span class="name">${esc(B)}</span></div>${river(x,d,y,`${A} ${chance(x)}, ${B} ${chance(y)}`)}
+    <div class="meta">${d?`<span>1-1 draw ${chance(d)}</span>`:""}<span>Single map ${chance(p)} for ${esc(A)}</span></div></article>`};
+  el.querySelectorAll("select").forEach(s=>s.onchange=draw);draw();
+}
+function table(el,cols,rows,open,start){
+  let key=start,desc=true,q="",limit=50;
+  const box=document.createElement("div");el.append(box);
+  const paint=()=>{
+    const c=cols.find(c=>c.k===key);
+    const v=rows.filter(r=>!q||(r.name+" "+(r.team||"")+" "+(r.lineup||[]).join(" ")).toLowerCase().includes(q))
+      .sort((a,b)=>{const x=c.v(a),y=c.v(b);if(x==null||y==null)return(x==null)-(y==null);return(typeof x==="string"?x.localeCompare(y):x-y)*(desc?-1:1)});
+    box.innerHTML=`<div class="scroll" tabindex="0" role="region" aria-label="Table"><table><thead><tr>${cols.map(c=>`<th class="${c.t?"t":""}" ${c.k===key?`aria-sort="${desc?"descending":"ascending"}"`:""}><button data-k="${c.k}" title="${esc(c.h||"")}">${c.n}</button></th>`).join("")}</tr></thead>
+    <tbody>${v.slice(0,limit).map(r=>`<tr>${cols.map((c,i)=>`<td class="${c.t?"t":""}">${i?c.f(r):`<button data-id="${r.id}">${esc(r.name)}</button>`}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    ${v.length?"":"<p>No match for that search.</p>"}${v.length>limit?`<p><button class="close" style="float:none;margin-top:12px" data-more>Show all ${v.length}</button></p>`:""}`;
+  };
+  box.onclick=e=>{const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.k){desc=b.dataset.k===key?!desc:!cols.find(c=>c.k===b.dataset.k).t;key=b.dataset.k;paint();$(`[data-k="${key}"]`,box).focus()}
+    else if(b.dataset.id)open(rows.find(r=>r.id===+b.dataset.id));else{limit=1e9;paint()}};
+  paint();return s=>{q=s.trim().toLowerCase();paint()};
+}
+const N=(k,n,f,h)=>({k,n,h,v:r=>r[k],f:f?r=>f(r[k],r):r=>r[k].toLocaleString("en-GB")});
+const rate={k:"rate",n:"Maps won",v:r=>r.maps?r.won/r.maps:null,f:r=>r.maps?`${pct(r.won/r.maps)} of ${r.maps}`:"none"};
+function teams(el){
+  el.innerHTML=`<h2>Team ratings</h2><p class="quiet">Strength is the average chance of winning a map against the ${Math.min(20,D.teams.length)} best active teams. Select a team for its lineup and rating history. Record covers 90 days.</p>
+  <div class="tools"><label>Find a team or player<input id="tq" type="search"></label></div>`;
+  const f=table(el,[{k:"name",n:"Team",t:1,v:r=>r.name},N("strength","Strength",v=>pct(v,1)),N("elo","Team rating"),N("lineup_elo","Lineup rating",null,"Average rating of the five current players"),N("change","30-day change",sign),rate,N("together","Maps as this five")],D.teams,teamBox,"strength");
+  $("#tq").oninput=e=>f(e.target.value);
+}
+function players(el){
+  el.innerHTML=`<h2>Player ratings</h2><p class="quiet">Statistics cover ${D.player_days} days. Impact compares a player with others at the same farm rank, patch and result; zero is average. Teammates who always play together share the same rating changes, so use impact to tell them apart. Select a player for all gameplay markers and item timings.</p>
+  <div class="tools"><label>Find a player or team<input id="pq" type="search"></label></div>`;
+  const f=table(el,[{k:"name",n:"Player",t:1,v:r=>r.name},{k:"team",n:"Team",t:1,v:r=>r.team,f:r=>esc(r.team)},N("elo","Rating"),N("change","30-day change",sign),N("impact","Impact",v=>(v<0?"\u2212":"+")+Math.abs(v).toFixed(2)),N("farm","Farm rank",null,"1 is usually the richest player on the team, 5 the poorest"),rate,N("kda","KDA",v=>v.toFixed(2)),...[["kp","Kill part.",v=>v.toFixed(0)+"%","Share of the team\u2019s kills this player had a part in"],["lh10","Last hits at 10"],["gold10","Gold at 10"],["gold_per_min","Gold/min"],["xp_per_min","XP/min"],["dmg_min","Hero damage/min"],["obs_placed","Wards",v=>v.toFixed(1),"Observer wards placed per map"]].map(([k,n,f,h])=>N(k,n,v=>v==null?"":f?f(v):v.toLocaleString("en-GB"),h))],D.players,playerBox,"elo");
+  $("#pq").oninput=e=>f(e.target.value);
+}
+function line(h){
+  if(h.length<2)return"<p>Not enough history for a chart yet.</p>";
+  const W=560,H=190,L=56,R=64,T=14,B=30,t0=h[0][0],t1=h.at(-1)[0],v=h.map(p=>p[1]);
+  const step=[10,20,25,50,100,200].find(s=>(Math.max(...v)-Math.min(...v)+10)/s<=4)||400;
+  const lo=Math.floor((Math.min(...v)-3)/step)*step,hi=Math.ceil((Math.max(...v)+3)/step)*step;
+  const x=t=>L+(W-L-R)*(t-t0)/(t1-t0),y=n=>T+(H-T-B)*(hi-n)/(hi-lo);
+  let g="";for(let n=lo;n<=hi;n+=step)g+=`<line x1="${L}" x2="${W-R}" y1="${y(n)}" y2="${y(n)}" stroke="var(--line)"/><text x="${L-8}" y="${y(n)+4}" text-anchor="end">${n}</text>`;
+  const e=h.at(-1);
+  return`<svg viewBox="0 0 ${W} ${H}" id="hist" role="img" aria-label="Rating went from ${v[0]} to ${e[1]}">${g}<text x="${L}" y="${H-6}">${short(t0)}</text><text x="${W-R}" y="${H-6}" text-anchor="end">${short(t1)}</text>
+  <polyline points="${h.map(p=>x(p[0]).toFixed(1)+","+y(p[1]).toFixed(1)).join(" ")}" fill="none" stroke="var(--fav)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+  <line id="hair" y1="${T}" y2="${H-B}" stroke="var(--ink2)" visibility="hidden"/><circle id="dot" cx="${x(e[0])}" cy="${y(e[1])}" r="5" fill="var(--fav)" stroke="var(--surface)" stroke-width="2"/><text x="${x(e[0])+10}" y="${y(e[1])+4}" style="fill:var(--ink)">${e[1]}</text></svg><div class="tip" id="tip"></div>`;
+}
+const time=s=>Math.floor(s/60)+":"+String(Math.round(s)%60).padStart(2,"0");
+const lateness=s=>s==null?"too few to compare":Math.abs(s)<5?"typical":`${time(Math.abs(s))} ${s<0?"faster":"slower"}`;
+const block=(label,t)=>`<div class="scroll" tabindex="0" role="region" aria-label="${label}">${t}</div>`;
+function markerTable(m){
+  if(!m.length)return"<p>Not enough maps yet.</p>";
+  return block("Gameplay markers",`<table><tr><th class="t">Per map</th><th>Average</th><th class="t">Compared with the same farm rank</th></tr>${m.map((c,i)=>c&&`<tr><td class="t">${esc(D.marker_names[i][0])}</td><td>${c[0].toLocaleString("en-GB",{minimumFractionDigits:D.marker_names[i][1],maximumFractionDigits:D.marker_names[i][1]})}</td><td class="t">${c[1]==null?"":`<span class="bar" aria-hidden="true"><i style="width:${c[1]}%"></i></span>better than ${Math.min(c[1],99)}%`}</td></tr>`).filter(Boolean).join("")}</table>`);
+}
+function itemTable(v){
+  if(!v.length)return"<p>Not enough parsed maps yet.</p>";
+  return block("Item timings",`<table><tr><th class="t">Item</th><th>Maps</th><th>Usual time</th><th class="t">Against others on the same hero</th><th>Won</th></tr>${v.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[1]}</td><td>${time(i[2])}</td><td class="t">${lateness(i[3])}</td><td>${pct(i[4]/i[1])}</td></tr>`).join("")}</table>`);
+}
+function wire(h){
+  const s=$("#hist");if(!s)return;const W=560,L=56,R=64;
+  s.onpointermove=e=>{const r=s.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width,i=Math.max(0,Math.min(h.length-1,Math.round((px-L)/(W-L-R)*(h.length-1))));
+    const X=L+(W-L-R)*(h[i][0]-h[0][0])/(h.at(-1)[0]-h[0][0]);$("#hair").setAttribute("x1",X);$("#hair").setAttribute("x2",X);$("#hair").setAttribute("visibility","visible");$("#tip").textContent=`${short(h[i][0])}: ${h[i][1]}`};
+  s.onpointerleave=()=>{$("#hair").setAttribute("visibility","hidden");$("#tip").textContent=""};
+}
+function show(name,body,h){const b=$("#box");b.innerHTML=`<button class="close" autofocus>Close</button><h2 id="boxname">${esc(name)}</h2>${body}`;$(".close",b).onclick=()=>b.close();b.onclick=e=>{if(e.target===b)b.close()};b.showModal();wire(h)}
+const teamBox=t=>show(t.name,`<p class="quiet">Last played ${short(t.last)}. ${t.total.toLocaleString("en-GB")} rated maps in all.</p><h3>Latest lineup</h3><p>${t.lineup.map(esc).join(", ")}</p><h3>Team rating</h3>${line(t.history)}<h3>How they play</h3><p class="quiet">Last ${D.player_days} days.</p>${t.markers.length?block("Team markers",`<table>${t.markers.filter(m=>m[1]!=null).map(m=>`<tr><td class="t">${m[0]}</td><td>${m[1].toLocaleString("en-GB")}${m[2]}</td></tr>`).join("")}</table>`):"<p>Not enough maps yet.</p>"}`,t.history);
+const playerBox=p=>show(p.name,`<p class="quiet">${esc(p.team)}. Last played ${short(p.last)}.</p><h3>Rating</h3>${line(p.history)}<h3>Gameplay markers</h3>${markerTable(p.markers)}<h3>Item timings</h3>${itemTable(p.items)}<h3>Most played heroes</h3><table><tr><th class="t">Hero</th><th>Maps</th><th>Won</th></tr>${p.heroes.map(h=>`<tr><td class="t">${esc(h[0])}</td><td>${h[1]}</td><td>${h[2]}</td></tr>`).join("")}</table>`,p.history);
+function calib(c,id){
+  const W=620,H=290,L=52,R=16,T=14,B=46,x=v=>L+(W-L-R)*(v-.5)/.5,y=v=>T+(H-T-B)*(1-v);
+  let g="";for(const v of[0,.25,.5,.75,1])g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${pct(v)}</text>`;
+  for(const v of[.5,.6,.7,.8,.9,1])g+=`<text x="${x(v)}" y="${H-B+18}" text-anchor="middle">${pct(v)}</text>`;
+  return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="How often favourites won, by forecast. The table below has the same numbers.">${g}<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">Forecast for the favourite</text>
+  <line x1="${x(.5)}" y1="${y(.5)}" x2="${x(1)}" y2="${y(1)}" stroke="var(--ink2)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${x(.99)}" y="${y(.1)}" text-anchor="end">Dashed line: perfect honesty</text>
+  ${c.map(b=>`<g><title>Said ${pct(b.said)}, won ${pct(b.won)} of ${b.n}</title><rect x="${x(b.said)-14}" y="${T}" width="28" height="${H-T-B}" fill="transparent"/><line x1="${x(b.said)}" x2="${x(b.said)}" y1="${y(b.low)}" y2="${y(b.high)}" stroke="var(--fav)" stroke-width="2"/><circle cx="${x(b.said)}" cy="${y(b.won)}" r="6" fill="var(--fav)" stroke="var(--surface)" stroke-width="2"/></g>`).join("")}</svg>
+  <div class="scroll" tabindex="0" role="region" aria-label="Forecast accuracy by range"><table><tr><th class="t">Forecast</th><th>Series</th><th>Average forecast</th><th>Favourite won</th><th>Likely range</th></tr>${c.map(b=>`<tr><td class="t">${pct(b.lo)} to ${pct(b.hi)}</td><td>${b.n}</td><td>${pct(b.said)}</td><td>${pct(b.won)}</td><td>${pct(b.low)} to ${pct(b.high)}</td></tr>`).join("")}</table></div>`;
+}
+function heroes(el){
+  if(!D.heroes.length){el.innerHTML="<h2>Heroes and builds</h2><p>Item data appears here once parsed matches have been collected.</p>";return}
+  el.innerHTML=`<h2>Heroes and builds</h2><p class="quiet">Select a hero for item timings and common build orders in professional play.</p>
+  <div class="tools"><label>Matches from<select id="hw">${D.heroes.map((w,i)=>`<option value="${i}">${esc(w.label)}</option>`).join("")}</select></label><label>Find a hero<input id="hq" type="search"></label></div><p class="quiet" id="hn"></p><div id="ht"></div>`;
+  const draw=()=>{const w=D.heroes[$("#hw").value];$("#hn").textContent=`${w.maps.toLocaleString("en-GB")} maps, ${w.parsed.toLocaleString("en-GB")} of them with item times.`;$("#ht").innerHTML="";
+    const f=table($("#ht"),[{k:"name",n:"Hero",t:1,v:r=>r.name},N("maps","Maps"),N("pick","Picked in",v=>v+"%"),{k:"rate",n:"Won",v:r=>r.won/r.maps,f:r=>pct(r.won/r.maps)},N("farm","Usual farm rank",null,"1 is usually the richest player on the team, 5 the poorest"),N("kda","KDA",v=>v.toFixed(2)),N("gpm","Gold/min"),N("lh10","Last hits at 10",v=>v??"")],w.heroes,h=>heroBox(h,w),"maps");
+    f($("#hq").value);$("#hq").oninput=e=>f(e.target.value)};
+  $("#hw").onchange=draw;draw();
+}
+const heroBox=(h,w)=>show(h.name,`<p class="quiet">${esc(w.label)}: ${h.maps} maps, won ${pct(h.won/h.maps)}.</p>
+  <h3>Item timings</h3><p class="quiet">The middle half of purchases falls in the usual range. The last column compares the faster half of buyers with the slower half after allowing for the team\u2019s gold lead at 10 minutes. If the margin is larger than the gap, treat it as no difference. Late items also turn up mostly in long maps, so win rates here do not prove that an item wins games.</p>
+  ${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}
+  <h3>Common build orders</h3><p class="quiet">First three big items, leaving out boots.</p>
+  ${h.builds.length?block("Build orders",`<table><tr><th class="t">Build</th><th>Maps</th><th>Won</th><th>Complete by</th></tr>${h.builds.map(b=>`<tr><td class="t" style="white-space:normal;min-width:220px">${b[0].map(esc).join(", then ")}</td><td>${b[1]}</td><td>${pct(b[2]/b[1])}</td><td>${time(b[3])}</td></tr>`).join("")}</table>`):"<p>No build order has been repeated often enough yet.</p>"}`,[]);
+const fact=(b,s)=>`<div><b>${b}</b>${s}</div>`;
+function track(el){
+  const k=D.track,b=D.backtest;
+  let h=`<h2>Published forecasts</h2><p class="quiet">Only the last forecast issued before a series began counts. Misses stay in the log.</p>`;
+  if(k.n){h+=`<div class="facts">${fact(k.n,"series graded")}${fact(pct(k.called/k.n),"had the likeliest result")}${fact(k.brier.toFixed(3),"Brier score, lower is better")}${fact(k.brier_coin.toFixed(3),"Brier score of a coin flip")}</div>
+    ${k.n<200?`<p>${k.n} series is a small sample. Luck still moves these numbers a lot below a few hundred.</p>`:""}
+    <div class="scroll" tabindex="0" role="region" aria-label="Graded forecasts"><table><tr><th class="t">Played</th><th class="t">Series</th><th>Score</th><th>Forecast</th><th class="t">Likeliest result happened</th></tr>${k.rows.slice(0,40).map(r=>`<tr><td class="t">${short(r.began)}</td><td class="t">${esc(r.name_a)} v ${esc(r.name_b)}</td><td>${r.score}</td><td>${chance(r.p_a)}${r.p_draw?" / "+chance(r.p_draw):""} / ${chance(r.p_b)}</td><td class="t">${r.called?"Yes":"No"}</td></tr>`).join("")}</table></div>`}
+  else h+=`<p>No published forecast has been graded yet. The first results appear here after their series finish.</p>`;
+  if(b){const m=b.maps,p=m[b.production],g=b.gain_over_elo;
+    h+=`<h2 style="margin-top:40px">Backtest</h2><p class="quiet">A simulation on past matches, ${long(b.from)} to ${long(b.to)}, trained only on matches from before each month. It is not the same as forecasts made in public.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Backtest scores"><table><tr><th class="t">Method, single maps</th><th>Log loss</th><th>Brier</th><th>Favourite won</th></tr>${[["coin","Coin flip"],["elo","Plain team Elo"],["logistic","Logistic regression"],["boosting","Boosted trees"]].map(([i,n])=>`<tr><td class="t">${n}${i===b.production?" (in use)":""}</td><td>${m[i].log_loss.toFixed(4)}</td><td>${m[i].brier.toFixed(4)}</td><td>${i==="coin"?"50.0%":pct(m[i].accuracy,1)}</td></tr>`).join("")}</table></div>
+    <p style="margin-top:12px">${g.low>0?`Over ${p.n.toLocaleString("en-GB")} maps the model beat plain Elo by ${g.mean.toFixed(4)} log loss (95% interval ${g.low.toFixed(4)} to ${g.high.toFixed(4)}).`:`Over ${p.n.toLocaleString("en-GB")} maps the model has not shown that it beats plain Elo.`}</p>
+    ${b.calibration.length?`<h3>When it says 70%, does that happen 70% of the time?</h3><p class="quiet">Series favourites in the backtest. Bars show the likely range given the sample.</p><div class="match">${calib(b.calibration)}</div>`:""}`}
+  el.innerHTML=h;
+}
+const TABS=[["forecasts","Forecasts",forecasts],["matchup","Any matchup",matchup],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["record","Track record",track]];
+function go(id,push){
+  if(!TABS.some(t=>t[0]===id))id="forecasts";
+  for(const[t]of TABS){$("#"+t).hidden=t!==id;const b=$("#tab-"+t);b.setAttribute("aria-selected",t===id);b.tabIndex=t===id?0:-1}
+  if(push)try{history.replaceState(null,"","#"+id)}catch{}
+}
+async function start(){
+  try{D=JSON.parse($("#data").textContent)||await(await fetch("data.json")).json()}
+  catch{$("#sub").textContent="The forecast data did not load. Reload the page to try again.";return}
+  document.title=D.title;$("#title").textContent=D.title;$("#demo").hidden=!D.demo;
+  $("#sub").textContent=`Win chances for professional teams, from ${D.maps_rated.toLocaleString("en-GB")} rated maps. Updated ${date(D.generated,{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})}.`;
+  $("#nav").innerHTML=TABS.map(([i,n])=>`<button role="tab" id="tab-${i}" aria-controls="${i}">${n}</button>`).join("");
+  $("#main").innerHTML=TABS.map(([i])=>`<section role="tabpanel" id="${i}" aria-labelledby="tab-${i}"></section>`).join("");
+  for(const[i,,f]of TABS){f($("#"+i));$("#tab-"+i).onclick=()=>go(i,true)}
+  $("#nav").onkeydown=e=>{const i=TABS.findIndex(t=>$("#tab-"+t[0]).tabIndex===0),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const t=TABS[(i+d+TABS.length)%TABS.length][0];go(t,true);$("#tab-"+t).focus()}};
+  $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="forecasts.csv">every forecast</a>.`;
+  go(location.hash.slice(1));
+}
+start();
+</script>
+</body>
+</html>

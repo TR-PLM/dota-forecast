@@ -1,0 +1,188 @@
+"""Turn ratings, stats, forecasts and grades into a static site plus CSV downloads."""
+import csv
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import details
+from .backtest import calibration
+
+DAY = 86400
+
+
+def sample(history, now, days=180, points=26):
+    """Rating history as evenly spaced [time, rating] points for a small chart."""
+    if not history:
+        return []
+    t = np.array([h[0] for h in history])
+    grid = np.linspace(max(now - days * DAY, t[0]), now, points)
+    at = np.searchsorted(t, grid, side="right") - 1
+    return [[int(g), round(history[i][1])] for g, i in zip(grid, at) if i >= 0]
+
+
+def change(history, now, days=30):
+    old = [h[1] for h in history if h[0] <= now - days * DAY]
+    return round(history[-1][1] - old[-1], 1) if old else None
+
+
+def team_table(fc, pm, maps, names, players, cfg, now):
+    c = cfg["publish"]
+    active = [t for t, v in fc.ratings.teams.items()
+              if v.n >= c["team_min_maps"] and v.last > now - c["active_days"] * DAY and fc.ready(t)]
+    if len(active) < 2:
+        return []
+    active.sort(key=lambda t: -fc.ratings.teams[t].elo)
+    p = fc.matrix(active)
+    ref = min(20, len(active))                     # strength = average map win chance against the 20 best teams
+    top = np.argsort(-p.mean(axis=1))[:ref]
+    recent = maps[maps.start_time > now - 90 * DAY]
+    markers = details.team_markers(pm) if len(pm) else {}
+    out = []
+    for i, tid in enumerate(active):
+        t = fc.ratings.teams[tid]
+        r, d = recent[recent.radiant_team_id == tid], recent[recent.dire_team_id == tid]
+        won = int(r.radiant_win.sum() + (1 - d.radiant_win).sum())
+        out.append({"id": tid, "name": names.get(tid, f"Team {tid}"),
+                    "strength": round(float(np.mean([p[i, j] for j in top if j != i])), 4),
+                    "elo": round(t.elo), "lineup_elo": round(fc.ratings.lineup_elo(t.lineup)),
+                    "change": change(t.history, now), "maps": len(r) + len(d), "won": won, "total": t.n,
+                    "together": fc.ratings.together.get(t.lineup, 0), "last": t.last,
+                    "lineup": [players.get(a, str(a)) for a in t.lineup], "markers": markers.get(tid, []), "history": sample(t.history, now)})
+    out.sort(key=lambda t: -t["strength"])
+    return out
+
+
+def player_table(store, fc, pm, names, players, cfg, now):
+    c = cfg["publish"]
+    if pm.empty:
+        return []
+    # Impact compares a player only with others at the same farm rank, patch and result, so
+    # it is not just a second copy of the win rate.
+    pm = pm[pm.account_id > 0].copy()
+    peers = pm.groupby(["patch", "farm", "won"])
+    z = [sign * ((pm[k] - peers[k].transform("mean")) / peers[k].transform("std").replace(0, np.nan)).clip(-3, 3)
+         for k, sign in (("part_min", 1), ("die_min", -1), ("dmg_min", 1), ("gold_per_min", 1))]
+    pm["impact"] = pd.concat(z, axis=1).mean(axis=1).fillna(0)
+    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
+    markers = details.player_markers(pm, c["player_min_maps"])
+    items = dict(store.db.execute("SELECT item, name FROM items"))
+    timings = details.player_items(details.bought(store, pm), items)
+    out = []
+    for acc, g in pm.groupby("account_id"):
+        pl = fc.ratings.players.get(acc)
+        if pl is None or pl.last < now - c["active_days"] * DAY:
+            continue
+        n, h = len(g), g.groupby("hero_id").won.agg(["size", "sum"]).sort_values("size", ascending=False).head(5)
+        a = details.averages(g)
+        out.append({"id": int(acc), "name": players.get(acc, str(acc)), "team": names.get(pl.team, ""), "team_id": pl.team,
+                    "elo": round(pl.elo), "change": change(pl.history, now), "maps": n, "won": int(g.won.sum()),
+                    "farm": int(g.farm.mode().iloc[0]), "impact": round(float(g.impact.sum() / (n + 20)), 3),
+                    **{k: None if pd.isna(a[k]) else round(float(a[k]), d) for k, _, d, _, _ in details.MARKERS},
+                    "last": pl.last,
+                    "heroes": [[heroes.get(i, f"Hero {i}"), int(r["size"]), int(r["sum"])] for i, r in h.iterrows()],
+                    "markers": markers.get(int(acc), []), "items": timings.get(int(acc), []),
+                    "history": sample(pl.history, now)})
+    out.sort(key=lambda p: -p["elo"])
+    return out
+
+
+def hero_tables(store, maps, cfg, now):
+    """Hero builds for the current patch and for the longer window."""
+    c = cfg["publish"]
+    names = dict(store.db.execute("SELECT item, name FROM items"))
+    costs = dict(store.db.execute("SELECT item, cost FROM items"))
+    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
+    pm = details.rows(store, maps, now, c["item_days"])
+    if pm.empty:
+        return []
+    b, patch, out = details.bought(store, pm), str(maps.patch.iloc[-1]), []
+    if b.empty:
+        return []
+    for label, p, x in ((f"Patch {patch}", pm[pm.patch == patch], b[b.patch == patch]), (f"Last {c['item_days']} days", pm, b)):
+        table = details.hero_builds(p, x, names, costs, c["major_item_cost"], c["hero_min_maps"])
+        for h in table:
+            h["name"] = heroes.get(h["id"], f"Hero {h['id']}")
+        if table:
+            out.append({"label": label, "maps": int(p.match_id.nunique()), "parsed": int(x.match_id.nunique()), "heroes": table})
+    return out
+
+
+def track_record(graded):
+    if not graded:
+        return {"n": 0, "rows": [], "calibration": []}
+    probs = np.array([[g["p_a"], g["p_draw"], g["p_b"]] for g in graded])
+    truth = np.array([[g["result"] == k for k in ("a", "draw", "b")] for g in graded], float)
+    # the coin baseline knows the format: 50/50, or 25/50/25 in a best of two
+    coin = np.array([[.25, .5, .25] if g["best_of"] == 2 else [.5, 0, .5] for g in graded])
+    two = [g for g in graded if g["best_of"] != 2]
+    return {"n": len(graded), "called": sum(g["called"] for g in graded),
+            "brier": round(float(((probs - truth) ** 2).sum(1).mean() / 2), 4),
+            "brier_coin": round(float(((coin - truth) ** 2).sum(1).mean() / 2), 4),
+            "calibration": calibration([g["result"] == "a" for g in two], [g["p_a"] for g in two]) if two else [],
+            "rows": sorted(graded, key=lambda g: -g["began"])[:300]}
+
+
+def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items")):
+    if rows:
+        cols = [k for k in rows[0] if k not in drop]
+        with path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(rows)
+
+
+def build(store, cfg, fc, maps, log, graded, skipped, now, out, inline=False):
+    c, out = cfg["publish"], Path(out)
+    names = dict(store.db.execute("SELECT team_id, name FROM teams WHERE name IS NOT NULL AND name != ''"))
+    people = dict(store.db.execute("SELECT account_id, name FROM players WHERE name IS NOT NULL AND name != ''"))
+    pm = details.rows(store, maps, now, c["player_window_days"])
+    teams = team_table(fc, pm, maps, names, people, cfg, now)
+    everyone = player_table(store, fc, pm, names, people, cfg, now)
+    latest = {}
+    for r in log:
+        latest[r["fixture_id"]] = r
+    upcoming = sorted((r for r in latest.values() if r["start"] > now), key=lambda r: r["start"])
+    ids = [t["id"] for t in teams[:c["matchup_teams"]]]
+    report = cfg["root"] / "reports" / "backtest.json"
+    data = {"title": c["title"], "demo": bool(store.meta("demo")), "generated": now, "data_through": fc.data_through,
+            "model": fc.version, "maps_rated": len(maps), "teams": teams,
+            "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
+            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "heroes": hero_tables(store, maps, cfg, now),
+            "upcoming": upcoming, "skipped": skipped, "track": track_record(graded),
+            "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
+            "backtest": json.loads(report.read_text()) if report.exists() else None}
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    page = (Path(__file__).parent / "site.html").read_text(encoding="utf-8")
+    text = json.dumps(data, separators=(",", ":"), default=int)
+    if inline:
+        page = page.replace('id="data">null<', 'id="data">' + text.replace("<", "\\u003c") + "<")
+    else:
+        (out / "data.json").write_text(text, encoding="utf-8")
+        write_csv(out / "teams.csv", teams)
+        write_csv(out / "players.csv", everyone)   # everyone active, including small samples
+        write_csv(out / "forecasts.csv", log)
+        write_csv(out / "item_timings.csv", [
+            {"window": w["label"], "hero": h["name"], "item": i[0], "bought_in_maps": i[1], "share_of_maps_pct": i[2],
+             "fast_quarter_s": i[3], "median_s": i[4], "slow_quarter_s": i[5], "wins": i[6]}
+            for w in data["heroes"] for h in w["heroes"] for i in h["items"]])
+    (out / "index.html").write_text(page, encoding="utf-8")
+    return data
+
+
+def problems(data, maps, now):
+    """Reasons not to publish. An empty list means the numbers look sane."""
+    out, recent = [], maps[maps.start_time > now - 90 * DAY]
+    if now - data["data_through"] > 5 * DAY:
+        out.append(f"newest match is {(now - data['data_through']) / DAY:.0f} days old")
+    if len(recent) >= 300 and not .42 < recent.radiant_win.mean() < .62:
+        out.append(f"Radiant wins {recent.radiant_win.mean():.0%} of recent maps, which suggests bad data")
+    if len(data["teams"]) < 10:
+        out.append(f"only {len(data['teams'])} active teams")
+    if not data["players"]:
+        out.append("no player statistics")
+    return out

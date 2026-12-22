@@ -1,0 +1,124 @@
+"""python -m dotacast <command>"""
+import argparse
+import datetime as dt
+import time
+
+from . import backtest, config, demo, fixtures, forecast, ingest, publish
+from .opendota import OpenDota
+from .store import Store, load_lineups, load_maps
+
+
+def when(ts):
+    return dt.datetime.fromtimestamp(ts, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def load(cfg):
+    store = Store(config.resolve(cfg, cfg["data"]["db"]))
+    maps = load_maps(store, cfg)
+    if maps.empty:
+        raise SystemExit("No matches stored yet. Run: python -m dotacast ingest")
+    return store, maps, load_lineups(store, maps.match_id)
+
+
+def show(r):
+    print(f"\n{r['maps']['coin']['n']} maps, {when(r['from'])} to {when(r['to'])}")
+    for k, s in r["maps"].items():
+        print(f"  {k:<9} log loss {s['log_loss']:.4f}   Brier {s['brier']:.4f}   accuracy {s['accuracy']:.1%}")
+    g = r["gain_over_elo"]
+    print(f"  {r['production']} saves {g['mean']:.4f} log loss over plain Elo (95% interval {g['low']:.4f} to {g['high']:.4f})")
+    if g["low"] <= 0:
+        print("  That interval includes zero: the model has not shown it beats plain Elo.")
+
+
+def cmd_ingest(cfg, args):
+    store = Store(config.resolve(cfg, cfg["data"]["db"]))
+    ok = ingest.run(OpenDota(), store, cfg)
+    print("Store is up to date." if ok else "Some history is still missing. Run ingest again to continue.")
+
+
+def cmd_status(cfg, args):
+    store, maps, lineups = load(cfg)
+    print(f"{len(maps)} usable maps, {when(maps.start_time.min())} to {when(maps.start_time.max())}")
+    print(f"{len(lineups) / len(maps):.1%} have two full, identified lineups")
+    print(maps.league.value_counts().head(15).to_string())
+
+
+def cmd_backtest(cfg, args):
+    _, maps, lineups = load(cfg)
+    show(backtest.run(maps, lineups, cfg, cfg["root"] / "reports" / "backtest.json")[0])
+
+
+def cmd_tune(cfg, args):
+    _, maps, lineups = load(cfg)
+    loss, best = backtest.tune(maps, lineups, cfg)
+    print(f"Saved k_team={best['k_team']}, k_player={best['k_player']} to data/params.json (log loss {loss:.4f})")
+
+
+def cmd_run(cfg, args):
+    store, maps, lineups = load(cfg)
+    if store.meta("demo"):
+        raise SystemExit("This database holds demo data. Use the demo command, or delete it and ingest.")
+    now, path = int(time.time()), config.resolve(cfg, cfg["publish"]["log"])
+    fc = forecast.Forecaster(maps, lineups, cfg)
+    todo = fixtures.from_csv(cfg["root"] / "data" / "fixtures.csv")
+    try:
+        todo += fixtures.from_pandascore()
+    except Exception as e:                            # ratings still publish if the fixture feed is down
+        print(f"Fixture feed unavailable: {type(e).__name__}: {e}")
+    resolve = fixtures.Resolver(store, cfg["root"] / "data" / "aliases.csv", maps, now)
+    stale = now - fc.data_through > 5 * publish.DAY
+    fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
+    log = forecast.read_log(path)
+    graded = forecast.grade(log, maps)
+    data = publish.build(store, cfg, fc, maps, log, graded, skipped, now, cfg["root"] / "public")
+    print(f"{len(fresh)} new forecasts, {len(skipped)} fixtures skipped, {len(graded)} graded")
+    for s in skipped[:20]:
+        print(f"  skipped {s['a']} v {s['b']}: {s['why']}")
+    bad = publish.problems(data, maps, now)
+    if bad:
+        raise SystemExit("Not safe to publish: " + "; ".join(bad))
+    print("Site written to public/")
+
+
+def cmd_demo(cfg, args):
+    """Build the whole site from an invented league, replaying real forecast and grading steps."""
+    root = cfg["root"] / "demo"
+    root.mkdir(exist_ok=True)
+    (root / "reports").mkdir(exist_ok=True)
+    for old in ("demo.sqlite", "log.csv"):
+        (root / old).unlink(missing_ok=True)
+    cfg = {**cfg, "root": root}
+    end = 1_797_000_000
+    store, _, _ = demo.world(root / "demo.sqlite", end=end)
+    maps = load_maps(store, cfg)
+    lineups = load_lineups(store, maps.match_id)
+    show(backtest.run(maps, lineups, cfg, root / "reports" / "backtest.json")[0])
+    names = dict(store.db.execute("SELECT team_id, name FROM teams"))
+    from .ratings import add_series
+    first = add_series(maps).drop_duplicates("series")
+    now = 0
+    for back in range(42, 1, -2):                     # rewind, forecast the next two days, repeat
+        now = end - back * publish.DAY
+        known = maps[maps.start_time + maps.duration <= now]
+        nxt = first[(first.start_time > now) & (first.start_time <= now + 2 * publish.DAY)]
+        todo = [{"fixture_id": f"demo-{r.series}", "start": int(r.start_time), "a": names[r.radiant_team_id],
+                 "b": names[r.dire_team_id], "best_of": int(r.best_of), "event": r.league} for r in nxt.itertuples()]
+        fc = forecast.Forecaster(known, lineups, cfg)
+        forecast.issue(fc, todo, fixtures.Resolver(store, root / "none", known, now), root / "log.csv", now)
+    log = forecast.read_log(root / "log.csv")
+    graded = forecast.grade(log, known)
+    data = publish.build(store, cfg, fc, known, log, graded, [], now, root / "public", inline=True)
+    print(f"{len(graded)} graded, {len(data['upcoming'])} upcoming. Open demo/public/index.html")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="dotacast")
+    ap.add_argument("--config", default="config.toml")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, text in {"ingest": "pull new matches (resumes an unfinished backfill)", "status": "what is in the store",
+                       "tune": "choose rating speeds on older data", "backtest": "walk-forward test on the last year",
+                       "run": "issue forecasts, grade old ones, build the site",
+                       "demo": "build the site from invented data"}.items():
+        sub.add_parser(name, help=text)
+    args = ap.parse_args()
+    globals()[f"cmd_{args.cmd}"](config.load(args.config), args)
