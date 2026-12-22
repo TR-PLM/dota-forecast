@@ -106,6 +106,20 @@ def pull_reference(api, store, log=print):
     store.upsert("players", api.pro_players())
     store.upsert("patches", [{"patch": p["name"], "start_time": int(dt.datetime.fromisoformat(
         p["date"].replace("Z", "+00:00")).timestamp())} for p in api.patches()])
+    # OpenDota's list of professionals has gaps. Regulars it lacks get their Steam display name.
+    for (acc,) in store.db.execute(
+            """SELECT p.account_id FROM player_matches p JOIN matches m USING(match_id) JOIN leagues l USING(leagueid)
+               WHERE p.account_id > 0 AND m.start_time > ? AND l.tier != 'excluded'
+                 AND p.account_id NOT IN (SELECT account_id FROM players WHERE name IS NOT NULL AND name != '')
+               GROUP BY 1 HAVING COUNT(*) >= 20 ORDER BY COUNT(*) DESC LIMIT 100""", (int(time.time()) - 180 * DAY,)).fetchall():
+        try:
+            name = (api.player(acc).get("profile") or {}).get("personaname")
+        except QuotaExhausted:
+            raise
+        except RuntimeError:
+            continue                              # a missing name must not stop the run
+        if name:
+            store.upsert("players", [{"account_id": acc, "name": name}])
     unnamed = {r[0] for r in store.db.execute(
         """SELECT DISTINCT t FROM (SELECT radiant_team_id t, start_time s FROM matches
            UNION ALL SELECT dire_team_id, start_time FROM matches)

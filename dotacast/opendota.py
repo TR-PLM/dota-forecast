@@ -84,6 +84,9 @@ class OpenDota:
     def items(self):
         return self._get("/constants/items")
 
+    def player(self, account_id):
+        return self._get(f"/players/{int(account_id)}")
+
     def patches(self):
         return self._get("/constants/patch")
 

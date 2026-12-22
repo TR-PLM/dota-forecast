@@ -1,6 +1,7 @@
 """python -m dotacast <command>"""
 import argparse
 import datetime as dt
+import sys
 import time
 
 from . import backtest, config, demo, fixtures, forecast, ingest, publish
@@ -112,6 +113,7 @@ def cmd_demo(cfg, args):
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)       # show progress live in the Actions log
     ap = argparse.ArgumentParser(prog="dotacast")
     ap.add_argument("--config", default="config.toml")
     sub = ap.add_subparsers(dest="cmd", required=True)
