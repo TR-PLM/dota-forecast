@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dotacast import backtest, config, demo, details, fixtures, forecast, ingest, publish
+from dotacast import backtest, config, demo, details, fixtures, forecast, ingest, publish, scenarios, signals
 from dotacast.model import fit, predict_map, series, usable
 from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
 from dotacast.ratings import FEATURES, Ratings, replay
@@ -24,7 +24,7 @@ def cfg():
 def league(tmp_path_factory, cfg):
     st, truth, roster = demo.world(tmp_path_factory.mktemp("w") / "d.sqlite", days=700, teams=24, per_day=6)
     maps = load_maps(st, cfg)
-    return st, maps, load_lineups(st, maps.match_id), truth
+    return st, maps, load_lineups(st, maps.match_id), truth, signals.facts(st, maps.match_id)
 
 
 # ---- the maths -----------------------------------------------------------------
@@ -38,8 +38,8 @@ def test_series_probabilities():
 
 
 def test_forecast_does_not_depend_on_team_order(league, cfg):
-    _, maps, lineups, _ = league
-    fc = forecast.Forecaster(maps, lineups, cfg)
+    _, maps, lineups, _, seen = league
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
     a, b = [t for t in fc.ratings.teams if fc.ready(t)][:2]
     assert fc.map_p(a, b) + fc.map_p(b, a) == pytest.approx(1)
 
@@ -64,20 +64,23 @@ def test_rating_follows_players_to_a_new_team():
 
 def test_features_ignore_the_future(league, cfg):
     """Scramble every result after a cut-off: features up to it must not move."""
-    _, maps, lineups, _ = league
+    _, maps, lineups, _, seen = league
     cut = int(maps.start_time.quantile(.6))
     changed = maps.copy()
     late = changed.start_time > cut
     changed.loc[late, "radiant_win"] = 1 - changed.loc[late, "radiant_win"]
-    _, x = replay(maps, lineups, cfg["ratings"])
-    _, y = replay(changed, lineups, cfg["ratings"])
-    before = x.series_start <= cut
-    assert np.allclose(x.loc[before, FEATURES], y.loc[before, FEATURES])
-    assert not np.allclose(x.loc[~before, FEATURES], y.loc[~before, FEATURES])
+    late_ids, altered = set(changed.match_id[late]), {}
+    for m, f in seen.items():                       # scramble what happened inside those maps too
+        altered[m] = {**f, "lead10": 5.0, "lead20": -9.0, "roshan": 1} if m in late_ids else f
+    _, _, x = signals.replay_all(maps, lineups, cfg["ratings"], seen)
+    _, _, y = signals.replay_all(changed, lineups, cfg["ratings"], altered)
+    before, cols = x.series_start <= cut, FEATURES + signals.PRE + signals.DRAFT
+    assert np.allclose(x.loc[before, cols], y.loc[before, cols], equal_nan=True)
+    assert not np.allclose(x.loc[~before, cols], y.loc[~before, cols], equal_nan=True)
 
 
 def test_later_maps_of_a_series_do_not_see_earlier_ones(league, cfg):
-    _, maps, lineups, _ = league
+    _, maps, lineups, _, seen = league
     _, rows = replay(maps, lineups, cfg["ratings"])
     for _, g in list(rows[rows.best_of == 5].groupby("series"))[:50]:
         sign = np.where(g.radiant == g.radiant.iloc[0], 1, -1)
@@ -87,9 +90,9 @@ def test_later_maps_of_a_series_do_not_see_earlier_ones(league, cfg):
 # ---- does it work when the truth is known? ---------------------------------------
 
 def test_model_recovers_known_strengths(league, cfg):
-    _, maps, lineups, truth = league
+    _, maps, lineups, truth, seen = league
     c = {**cfg, "model": {**cfg["model"], "backtest_days": 240}}
-    report, pred = backtest.run(maps, lineups, c)
+    report, pred = backtest.run(maps, lineups, c, seen)
     m = report["maps"]
     oracle = backtest.scores(pred.won, pred.match_id.map(truth))["log_loss"]
     assert oracle < m["logistic"]["log_loss"] < m["coin"]["log_loss"]
@@ -202,7 +205,7 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
 
 
 def test_streamer_leagues_are_left_out(league):
-    st, maps, _, _ = league
+    st, maps, _, _, seen = league
     st.upsert("matches", [dict(match_id=1, start_time=END, duration=9, radiant_win=1, radiant_team_id=100, dire_team_id=101,
                                series_id=0, series_type=0, leagueid=3, radiant_score=0, dire_score=0)])
     assert 1 not in set(load_maps(st, config.load(ROOT / "config.toml")).match_id)
@@ -230,7 +233,7 @@ def test_single_match_reply_gives_the_same_columns():
 # ---- gameplay markers and items --------------------------------------------------
 
 def test_markers_and_items_agree_with_a_hand_count(league):
-    st, maps, _, _ = league
+    st, maps, _, _, seen = league
     now = int(maps.start_time.max()) + DAY
     pm = details.rows(st, maps, now, 120)
     acc = int(pm.account_id.iloc[0])
@@ -245,6 +248,30 @@ def test_markers_and_items_agree_with_a_hand_count(league):
     item = hero["items"][0]
     x = b[(b.hero_id == hero["id"]) & (b.item == item[0])]
     assert item[1] == len(x) and item[4] == round(x.t.median()) and item[6] == x.won.sum()
+
+
+def test_scenarios(league, cfg):
+    st, maps, lineups, _, seen = league
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
+    s = scenarios.load_scenes(st, maps, fc.prior)
+    live = scenarios.live_model(s)
+    assert [m["minute"] for m in live["minutes"]][:3] == [10, 15, 20]
+    assert all(m["w"][0] > 0 for m in live["minutes"])                        # being ahead helps
+    assert all(m["breaks"][0] < m["breaks"][1] < m["breaks"][2] for m in live["minutes"])
+    g = s.iloc[0]
+    snap = scenarios.snapshot(s.iloc[:1], 10).iloc[0]
+    assert snap.lead == g.gold[10] / 1000
+    toy = s.iloc[:1].copy()
+    toy["events"] = [[[500, "Rd"], [1000, "Rr"], [1100, "meleer"]]]
+    toy["duration"], toy["gold"] = 3000, [list(range(0, 50000, 1000))]
+    at = [scenarios.snapshot(toy, m).iloc[0] for m in (10, 20, 25)]
+    assert [x.aegis for x in at] == [-1, 1, 0] and [x.rax for x in at] == [0, 1, 1] and at[1].swing == 5
+    rows = scenarios.team_rows(s)
+    assert rows.groupby("match_id").won.sum().eq(1).all()
+    assert rows.groupby("match_id").rosh_first.sum(min_count=2).dropna().eq(1).all()
+    league_avg, books = scenarios.playbooks(s, int(maps.start_time.max()), 180)
+    book = next(iter(books.values()))
+    assert sum(x[0] for x in book["length"]) == book["maps"]
 
 
 # ---- fixtures, forecasts, grading ------------------------------------------------
@@ -264,10 +291,10 @@ def test_pandascore_parsing():
 
 
 def test_log_is_append_only_and_late_forecasts_never_count(league, cfg, tmp_path):
-    st, maps, lineups, _ = league
+    st, maps, lineups, _, seen = league
     now = int(maps.start_time.max()) - 5 * DAY
     known = maps[maps.start_time + maps.duration <= now]
-    fc = forecast.Forecaster(known, lineups, cfg)
+    fc = forecast.Forecaster(known, lineups, cfg, seen)
     names = dict(st.db.execute("SELECT team_id, name FROM teams"))
     later = maps[(maps.start_time > now + DAY) & (maps.series_type == 1)]
     first = later.drop_duplicates("series_id").iloc[0]
@@ -290,12 +317,19 @@ def test_log_is_append_only_and_late_forecasts_never_count(league, cfg, tmp_path
     assert forecast.grade(backdated, maps) == []
 
 
+def test_small_events_are_graded_but_not_rated(league, cfg):
+    st, maps, _, _, seen = league
+    st.upsert("matches", [dict(match_id=2, start_time=END, duration=9, radiant_win=1, radiant_team_id=100, dire_team_id=101,
+                               series_id=0, series_type=0, leagueid=999, radiant_score=0, dire_score=0)])
+    assert 2 not in set(load_maps(st, cfg).match_id) and 2 in set(load_maps(st, cfg, every=True).match_id)
+
+
 def test_site_builds_and_blocks_bad_data(league, cfg, tmp_path):
-    st, maps, lineups, _ = league
+    st, maps, lineups, _, seen = league
     st.upsert("players", [{"account_id": 1000, "name": "</script><img src=x>", "country_code": None}])
-    fc = forecast.Forecaster(maps, lineups, cfg)
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
     now = fc.data_through + 60
-    data = publish.build(st, cfg, fc, maps, [], [], [], now, tmp_path / "public", inline=True)
+    data = publish.build(st, cfg, fc, maps, seen, [], [], [], now, tmp_path / "public", inline=True)
     assert "</script><img" not in (tmp_path / "public" / "index.html").read_text()
     assert len(data["teams"]) == 24 and data["players"]
     assert publish.problems(data, maps, now) == []
