@@ -27,6 +27,7 @@ team_min_maps = 20
 player_window_days = 180
 player_min_maps = 20
 matchup_teams = 60
+replay_days = 60            # window for the win-chance graphs of recent matches
 item_days = 120             # window for hero builds and item timings; the current patch is shown separately
 hero_min_maps = 10
 major_item_cost = 2200      # what counts as a build step

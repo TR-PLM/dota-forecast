@@ -43,6 +43,7 @@ To view `public/`, run `python -m http.server -d public`.
 | Habits | `habits.py` | Player form, stand-ins, consistency, upsets and playing styles |
 | Predict | `model.py` | Logistic regression on ratings plus those signals. A second version uses the draft. Boosted trees run beside it as a challenger |
 | Explore | `scenarios.py` | In-game odds by minute, gold breakpoints, team playbooks and hero familiarity |
+| Replay | `swings.py` | Win chance through every match, deserved wins, closing and comebacks |
 | Test | `backtest.py` | Retrains every 30 days, scores the next 30, compares with a coin flip and plain Elo |
 | Record | `forecast.py` | Appends to `predictions/log.csv`, never edits. Each run commits it before the site is deployed |
 | Publish | `publish.py`, `site.html` | Static site and CSV files. Refuses to publish stale or implausible data |
@@ -54,13 +55,13 @@ Features are fixed before a series starts, and a result counts only once its mat
 - **Rosters:** a forecast uses each team's most recent five. A stand-in or transfer announced since then is not seen.
 - **Player ratings:** five players who always play together get identical rating changes. Impact, which compares a player with peers at the same farm rank, patch and result, is the better way to separate them.
 - **Farm rank** is net worth order inside the team, not the announced position.
-- **Series odds** treat matches as independent.
+- **Series odds** treat matches as independent, except in a best of two. There, teams share a level on the day (`DAY_SPREAD` in `model.py`), because 1-1 draws were forecast 45% of the time and happened 33%. The change moves the forecast to about 41%, so draws may still be a little overstated. Updating the odds after match 1 of a longer series was tested and gave no clear gain.
 - **Replay data:** timings, wards, stacks and 10-minute numbers exist only for matches whose replay OpenDota has parsed. Unparsed matches are left out of those averages, not counted as zero.
 - **Item timings** are the first shop purchase. An Aghanim's Shard gained another way has no purchase time.
 - **Item win rates are descriptive.** Teams that are ahead buy faster. The fast versus slow comparison allows for the gold lead at 10 minutes, which reduces that bias but does not remove it.
 - **What feeds the forecast:** laning and 20-minute leads, closing ability and hero-pool depth, listed in `SIGNALS` in `model.py`. Teamfight win rate, picking first, targeted bans, stand-ins, player form, volatility, playing pace and style, Roshan, first-tower, early-kill and smoke habits, patch experience and rest were tested on matches from before the backtest year and did not help, so they only appear in the playbooks. Test any new signal the same way.
 - **Drafts** change the odds in the Scenarios and Draft tabs only. Published forecasts are issued before the draft.
-- **In-game odds** describe typical professional matches at that minute. They do not see heroes' strength over time, cooldowns or buybacks.
+- **In-game odds** describe typical professional matches at that minute. They do not see heroes' strength over time, cooldowns or buybacks. The Matches tab applies them to every minute, with straight lines between the fitted ones.
 - **Match length** is known only afterwards. Those tables describe habits and are not forecasts.
 - **Teamfights** follow OpenDota's definition: at least three deaths close together. The side with fewer deaths wins; equal deaths go to the gold swing.
 - **The live draft tool** guesses who plays each hero from past matches, right about three times in four. It knows results, experience and pairings, not lanes or roles. Empty slots count as a typical pick for that player.
