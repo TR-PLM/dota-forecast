@@ -29,6 +29,9 @@ TABLES = {
     # fights: [start, last death, Radiant deaths, Dire deaths, Radiant's gold swing, Radiant and Dire heroes involved, buybacks]
     "fights": (["match_id", "fights"], "match_id"),
     "fight_windows": (["start", "stop"], "start, stop"),
+    # draft: "b0:14,p1:8,..." in the order played. b or p, then 0 for Radiant or 1 for Dire, then the hero.
+    "drafts": (["match_id", "draft"], "match_id"),
+    "draft_windows": (["start", "stop"], "start, stop"),
     "bans": (["match_id", "bans"], "match_id"),
     "event_done": (["leagueid", "start", "stop"], "leagueid"),
     "scene_windows": (["start", "stop"], "start, stop"),

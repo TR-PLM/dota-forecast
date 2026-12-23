@@ -145,6 +145,13 @@ def pull_scenes(api, store, within):
     return store.upsert("scenes", build_scenes(gold, objectives, n))
 
 
+def pull_drafts(api, store, within):
+    """Every pick and ban in order, one compact line per map."""
+    return store.upsert("drafts", api.sql(
+        "select match_id,string_agg((case when is_pick then 'p' else 'b' end)||team||':'||hero_id,',' order by ord) draft "
+        f"from picks_bans where {within} group by 1"))
+
+
 def pull_event_details(api, store, within):
     pull_scenes(api, store, within)
     pull_fights(api, store, within)
@@ -258,7 +265,8 @@ def run(api, store, cfg, now=None, log=print):
                 store.upsert("windows", [{"start": start, "stop": stop}])
             log(f"[{i}/{len(todo)}] {label}: {n} maps")
         pull_reference(api, store, log)
-        for name, table, pull in (("timelines", "scene_windows", pull_scenes), ("fights", "fight_windows", pull_fights)):
+        for name, table, pull in (("timelines", "scene_windows", pull_scenes), ("fights", "fight_windows", pull_fights),
+                                  ("drafts", "draft_windows", pull_drafts)):
             todo = missing_windows(store, now - c["history_days"] * DAY, now, c["window_days"] * DAY, c["overlap_days"] * DAY, table)
             for i, (start, stop, final) in enumerate(todo, 1):
                 try:
