@@ -412,6 +412,13 @@ def test_announced_tournaments(cfg):
     shown = publish.calendar([*got, {**e, "name": "Streamers League"}], {"A": 1}.get, cfg, e["start"])
     assert [x["name"] for x in shown] == [e["name"], "The International 2027"] and [t["id"] for t in shown[0]["teams"]] == [1, None, None]
     assert publish.calendar(None, None, cfg, 0) is None
+    # the hand-made list: valid, fills gaps, and gives way to the feed
+    listed = fixtures.announced(cfg["home"] / "data" / "calendar.csv")
+    assert all(x["start"] <= x["stop"] and x["source"].startswith("https://") and x["tier"] in (None, *fixtures.TIERS) for x in listed)
+    both = fixtures.merge(got, listed)
+    dl = [x for x in both if x["name"].startswith("DreamLeague Season 31")]
+    assert len(dl) == 1 and dl[0]["id"] == 5 and dl[0]["slots"] == 16 and "Team Liquid" in dl[0]["teams"] and "A" in dl[0]["teams"]
+    assert len(both) == len(got) + len(listed) - 1 and len(fixtures.merge(None, listed)) == len(listed)
 
 
 def test_log_is_append_only_and_late_forecasts_never_count(league, cfg, tmp_path):
