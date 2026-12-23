@@ -11,6 +11,7 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
 from .backtest import scores
+from .model import COLS
 
 DAY = 86400
 MINUTES = list(range(10, 51, 5))
@@ -252,6 +253,27 @@ def familiarity(maps, seen, prior):
     # five players share one result, so the effective sample is taken as a fifth of the rows
     return [{"from": lo, "to": hi if hi < 10 ** 6 else None, "n": len(v), "edge": round(100 * float(np.mean(v)), 1),
              "margin": round(196 * float(np.std(v)) / (len(v) / 5) ** .5, 1)} for (lo, hi), v in total.items() if len(v) >= 200]
+
+
+def swap_data(fc, ids):
+    """What a changed player moves in the odds: ratings, shared maps and hero pool, with the weights of both models."""
+    r, sig, use = fc.ratings, fc.signals, ("d_lineup", "d_lineup_new", "d_together", "s_pool")
+
+    def weights(model, cols):
+        w = model[-1].coef_[0] / model[0].scale_
+        return {k: round(float(w[cols.index(k)]), 4) for k in use}
+    if fc.kind != "logistic":
+        return None
+    w = fc.model[-1].coef_[0] / fc.model[0].scale_
+    z = (fc.inputs([(a, b) for a in ids for b in ids], fc.cols) @ w).reshape(len(ids), len(ids))
+    pool = lambda p: round(float(np.log1p(sum(n >= 5 for n in sig.heroes[p].values()))), 3)
+    last = {t: r.teams[t].last for t in ids}
+    known = {p for p, v in r.players.items() if v.n >= 20 and v.last > max(last.values()) - 120 * DAY}
+    known |= {p for t in ids for p in r.teams[t].lineup}
+    return {"w": weights(fc.model, fc.cols), "wd": weights(fc.draft_model, COLS["draft"]) if fc.draft_model is not None else None,
+            "b": round(float(fc.model[-1].intercept_[0]), 4), "z": np.round(z, 3).tolist(), "start": r.start,
+            "players": {p: [round(r.players[p].elo, 1), r.players[p].n, pool(p)] for p in known if p in r.players},
+            "together": [r.together.get(r.teams[t].lineup, 0) for t in ids]}
 
 
 def comfort(lineup, signals, heroes, people, top=8):

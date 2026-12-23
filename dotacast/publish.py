@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import details, events, scenarios
+from . import details, drafts, events, habits, scenarios
 from .backtest import calibration
 from .model import COLS
 
@@ -63,11 +63,7 @@ def player_table(store, fc, pm, names, players, cfg, now):
         return []
     # Impact compares a player only with others at the same farm rank, patch and result, so
     # it is not just a second copy of the win rate.
-    pm = pm[pm.account_id > 0].copy()
-    peers = pm.groupby(["patch", "farm", "won"])
-    z = [sign * ((pm[k] - peers[k].transform("mean")) / peers[k].transform("std").replace(0, np.nan)).clip(-3, 3)
-         for k, sign in (("part_min", 1), ("die_min", -1), ("dmg_min", 1), ("gold_per_min", 1))]
-    pm["impact"] = pd.concat(z, axis=1).mean(axis=1).fillna(0)
+    pm = habits.add_impact(pm[pm.account_id > 0].copy())
     heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
     markers = details.player_markers(pm, c["player_min_maps"])
     items = dict(store.db.execute("SELECT item, name FROM items"))
@@ -81,7 +77,7 @@ def player_table(store, fc, pm, names, players, cfg, now):
         a = details.averages(g)
         out.append({"id": int(acc), "name": players.get(acc, str(acc)), "team": names.get(pl.team, ""), "team_id": pl.team,
                     "elo": round(pl.elo), "change": change(pl.history, now), "maps": n, "won": int(g.won.sum()),
-                    "farm": int(g.farm.mode().iloc[0]), "impact": round(float(g.impact.sum() / (n + 20)), 3),
+                    "farm": int(g.farm.mode().iloc[0]), "impact": round(float(g.impact.sum() / (n + 20)), 3), "form": habits.player_form(g),
                     **{k: None if pd.isna(a[k]) else round(float(a[k]), d) for k, _, d, _, _ in details.MARKERS},
                     "last": pl.last,
                     "heroes": [[heroes.get(i, f"Hero {i}"), int(r["size"]), int(r["sum"])] for i, r in h.iterrows()],
@@ -137,12 +133,51 @@ def scenario_data(store, fc, maps, seen, ids, people, cfg, now):
             "b": round(float(line.intercept_[0]), 4), "w": {c: round(float(v), 4) for c, v in zip(cols[n:], w[n:])},
             "z": np.round(z, 3).tolist(), "heroes": heroes, "meta": {h: round(sig.meta((h, fc.patch)), 3) for h in heroes},
             "versus": pairs(sig.versus), "with": pairs(sig.together),
-            "lineups": [[[p, people.get(p, str(p)), {h: [k, round(sig.skill((p, h)), 3)] for h, k in sig.heroes[p].items()}]
+            "lineups": [[[p, people.get(p, str(p)), {h: [k, round(sig.skill((p, h)), 3)] for h, k in sig.heroes[p].items()},
+                          round(drafts.typical(sig.heroes[p]), 3)]
                          for p in fc.ratings.teams[t].lineup] for t in ids]}
     for t, book in books.items():
         if fc.ready(t):
             book["comfort"] = scenarios.comfort(fc.ratings.teams[t].lineup, sig if out["draft"] else fc.signals, heroes, people)
     return out, books
+
+
+def draft_data(store, fc, maps, heroes, people, cfg, now):
+    """The Draft tab, plus one set of draft habits per team."""
+    c, sig = cfg["publish"], fc.signals
+    d = drafts.load(store, maps.match_id)
+    order = drafts.usual_order(d, maps[maps.match_id.isin(d)])
+    d = drafts.standard(d, order)
+    if len(d) < 100:
+        return None, {}
+    patch, recent = str(maps.patch.iloc[-1]), maps[maps.start_time > now - c["item_days"] * DAY]
+    windows = [{"label": label, **drafts.priority(m, d, fc.prior, heroes)}
+               for label, m in ((f"Patch {patch}", maps[maps.patch == patch]), (f"Last {c['item_days']} days", recent))]
+    books = drafts.team_books(maps[maps.start_time > now - c["player_window_days"] * DAY], d, fc.prior, heroes, people,
+                              {t: v.lineup for t, v in fc.ratings.teams.items()}, sig.heroes)
+    return {"order": order, "windows": [w for w in windows if w["maps"] >= 30], "maps": len(d),
+            "first": drafts.first_pick(maps, d, fc.prior)}, books
+
+
+def team_habits(store, fc, maps, lineups, seen, names, people, ids, cfg, now):
+    """Line-up changes, consistency, upsets and playing styles."""
+    days, prior = cfg["publish"]["player_window_days"], fc.prior
+    changes, core, by_team = habits.stand_ins(maps, lineups, prior, now, days)
+    steady = habits.consistency(maps, seen, prior, now, days)
+    s = scenarios.load_scenes(store, maps, prior)
+    style = None
+    if len(s):
+        rows = habits.trait_rows(scenarios.team_rows(s), maps, details.derive(store, maps))
+        style = habits.styles(rows, maps, {t: v.history for t, v in fc.ratings.teams.items()}, prior, ids, now)
+    per = {}
+    for t in fc.ratings.teams:
+        five, usual = fc.ratings.teams[t].lineup or (), core.get(t, ())
+        per[t] = {"changes": by_team.get(t), "steady": steady.get(t), "style": style and style["teams"].get(t),
+                  "new": [people.get(p, str(p)) for p in five if usual and p not in usual],
+                  "out": [people.get(p, str(p)) for p in usual if p not in five]}
+    if style:
+        style = {k: v for k, v in style.items() if k != "teams"}
+    return {"changes": changes, "styles": style, "upsets": habits.upsets(maps, prior, names, now, known=ids)}, per
 
 
 def track_record(graded):
@@ -160,7 +195,7 @@ def track_record(graded):
             "rows": sorted(graded, key=lambda g: -g["began"])[:300]}
 
 
-def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items", "playbook")):
+def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items", "playbook", "draft", "habits", "form", "ids")):
     if rows:
         cols = [k for k in rows[0] if k not in drop]
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -169,7 +204,7 @@ def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items
             w.writerows(rows)
 
 
-def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=False):
+def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, inline=False):
     c, out = cfg["publish"], Path(out)
     names = dict(store.db.execute("SELECT team_id, name FROM teams WHERE name IS NOT NULL AND name != ''"))
     people = dict(store.db.execute("SELECT account_id, name FROM players WHERE name IS NOT NULL AND name != ''"))
@@ -182,21 +217,26 @@ def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=Fal
     upcoming = sorted((r for r in latest.values() if r["start"] > now), key=lambda r: r["start"])
     ids = [t["id"] for t in teams[:c["matchup_teams"]]]
     extra, books = scenario_data(store, fc, maps, seen, ids, people, cfg, now)
+    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
+    drafting, draft_books = draft_data(store, fc, maps, heroes, people, cfg, now)
+    other, per_team = team_habits(store, fc, maps, lineups, seen, names, people, ids, cfg, now)
+    extra["swap"] = scenarios.swap_data(fc, ids) if len(ids) > 1 else None
     for t in teams:
-        t["playbook"] = books.get(t["id"])
+        t["playbook"], t["draft"], t["habits"] = books.get(t["id"]), draft_books.get(t["id"]), per_team.get(t["id"])
     report = cfg["root"] / "reports" / "backtest.json"
     data = {"title": c["title"], "demo": bool(store.meta("demo")), "generated": now, "data_through": fc.data_through,
             "model": fc.version, "maps_rated": len(maps), "teams": teams,
             "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
-            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "heroes": hero_tables(store, maps, cfg, now),
+            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "drafting": drafting, "habits": other, "heroes": hero_tables(store, maps, cfg, now),
             "upcoming": upcoming, "skipped": skipped, "track": track_record(graded),
             "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
             "backtest": json.loads(report.read_text()) if report.exists() else None}
+    if drafting:
+        drafting["tested"] = (data["backtest"] or {}).get("stages")
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     page = (Path(__file__).parent / "site.html").read_text(encoding="utf-8")
-    heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
     history = events.build(store, cfg, names, people, heroes)
     if inline:
         data["events"] = history
@@ -208,6 +248,8 @@ def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=Fal
         (out / "events.json").write_text(json.dumps(history, separators=(",", ":"), default=int), encoding="utf-8")
         write_csv(out / "tournament_heroes.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **h} for e in history for h in e["heroes"]])
         write_csv(out / "tournament_players.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **p} for e in history for p in e["players"]])
+        if drafting:
+            write_csv(out / "draft_priority.csv", [{"window": w["label"], "maps": w["maps"], **h} for w in drafting["windows"] for h in w["heroes"]])
         write_csv(out / "teams.csv", teams)
         write_csv(out / "players.csv", everyone)   # everyone active, including small samples
         write_csv(out / "forecasts.csv", log)

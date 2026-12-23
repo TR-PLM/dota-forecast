@@ -5,9 +5,9 @@ import numpy as np
 
 import pandas as pd
 
-from .model import fit, predict_map, series, usable
+from .model import COLS, DRAFTED, fit, predict_map, series, usable
 from .ratings import elo_p, replay
-from .signals import replay_all
+from .signals import STAGES, replay_all
 
 DAY = 86400
 
@@ -66,7 +66,11 @@ def walk_forward(rows, cfg, start, stop, kinds=("ratings", "logistic", "boosting
         now = use[(use.series_start >= t) & (use.series_start < min(t + 30 * DAY, stop))].copy()
         if len(past) >= 500 and past.won.nunique() == 2 and len(now):
             for kind in kinds:
-                now[kind] = predict_map(fit(past, kind), now, kind)
+                model = fit(past, kind)
+                now[kind] = predict_map(model, now, kind)
+                for n in STAGES if kind == "draft" and f"h_exp@{STAGES[0]}" in now else ():
+                    # the same model, given only the first n picks and a guess at who plays them
+                    now[f"draft@{n}"] = predict_map(model, now[COLS["logistic"] + [f"{h}@{n}" for h in DRAFTED]].to_numpy(float))
             now["elo"] = elo_p(now.elo_diff)
             now["coin"] = 0.5
             parts.append(now)
@@ -89,8 +93,20 @@ def series_table(pred, kind):
     return np.array(out) if out else np.empty((0, 2))
 
 
+def stages(pred, prod):
+    """Accuracy as the draft fills up, on maps where every stage could be scored."""
+    cols = [f"draft@{n}" for n in STAGES[1:]]
+    if cols[0] not in pred:
+        return None
+    d = pred.dropna(subset=cols)
+    return {"n": len(d), "rows": [[label, s["log_loss"], s["accuracy"]] for label, s in
+                                  zip(("Nothing yet", "Opening picks (2)", "Middle picks (8)", "All ten picks"),
+                                      (scores(d.won, d[c]) for c in (prod, *cols)))]} if len(d) >= 200 else None
+
+
 def run(maps, lineups, cfg, seen, out=None):
-    _, _, rows = replay_all(maps, lineups, cfg["ratings"], seen)
+    stop = int(maps.start_time.max()) + 1
+    _, _, rows = replay_all(maps, lineups, cfg["ratings"], seen, stages_from=stop - (cfg["model"]["backtest_days"] + 1) * DAY)
     stop = int(rows.series_start.max()) + 1
     start = stop - cfg["model"]["backtest_days"] * DAY
     pred = walk_forward(rows, cfg, start, stop)
@@ -105,6 +121,7 @@ def run(maps, lineups, cfg, seen, out=None):
         "gain_over_ratings": bootstrap_gain(y, pred[prod], pred.ratings, pred.series),
         "draft": None if d.empty else {"before": scores(d.won, d[prod]), "after": scores(d.won, d.draft),
                                        "gain": bootstrap_gain(d.won.to_numpy(), d.draft, d[prod], d.series)},
+        "stages": stages(pred, prod),
         "by_tier": {t: scores(g.won, g[prod]) for t, g in pred.groupby("tier")},
         "series": scores(s[:, 1], s[:, 0]) if len(s) else None,
         "calibration": calibration(s[:, 1], s[:, 0]) if len(s) else [],

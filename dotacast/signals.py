@@ -13,10 +13,12 @@ from collections import defaultdict
 
 import pandas as pd
 
+from . import drafts
 from .ratings import add_series, replay
 
 PRE = ["s_lead10", "s_lead20", "s_close", "s_roshan", "s_patch_n", "s_patch_form", "s_rest", "s_busy", "s_pool"]
 DRAFT = ["h_exp", "h_skill", "h_meta", "h_team", "h_versus", "h_with"]
+STAGES = (0, 2, 8, 10)                        # picks made when each phase of the draft ends
 DAY = 86400
 
 
@@ -43,6 +45,9 @@ def facts(store, match_ids):
             first = next((c for _, c in json.loads(events) if c[0] == "R"), None)
             f = out[mid]
             f["roshan"] = {"Rr": 1, "Rd": -1}.get(first)
+    for mid, steps in drafts.load(store, match_ids).items():
+        if mid in out:
+            out[mid]["picks"] = [(side, hero) for pick, side, hero in steps if pick]
     return out
 
 
@@ -152,18 +157,21 @@ class Signals:
                     self.versus.add((min(i, j), max(i, j)), miss if i < j else -miss)
 
 
-def replay_all(maps, lineups, params, seen):
+def replay_all(maps, lineups, params, seen, stages_from=None):
     """Ratings, signals and one complete feature row per map."""
     ratings, rows = replay(maps, lineups, params)
-    signals, extra = replay_signals(maps, lineups, seen, rows)
+    signals, extra = replay_signals(maps, lineups, seen, rows, stages_from)
     for c in DRAFT:
         if c not in extra:
             extra[c] = float("nan")
     return ratings, signals, rows.merge(extra, on="match_id")
 
 
-def replay_signals(maps, lineups, seen, rows):
-    """Walk history once more. Returns the final state and one signal row per map, A = Radiant."""
+def replay_signals(maps, lineups, seen, rows, stages_from=None):
+    """Walk history once more. Returns the final state and one signal row per map, A = Radiant.
+
+    stages_from: from this time on, also work out each draft feature part-way through the draft (h_exp@2 and so on).
+    """
     base = rows.set_index("match_id")
     expected = (1 / (1 + 10 ** (-(base.d_team + base.d_lineup) / 2))).to_dict()
     s, pending, out, seq = Signals(), [], [], 0
@@ -181,6 +189,11 @@ def replay_signals(maps, lineups, seen, rows):
             row = {"match_id": g.match_id, **{k: sign * v for k, v in pre.items()}}
             if f and len(f["r"]) == 5 and len(f["d"]) == 5:
                 row.update(s.draft(g.patch, int(g.radiant_team_id), int(g.dire_team_id), f["r"], f["d"]))
+                if stages_from is not None and g.start_time >= stages_from and f.get("picks"):
+                    five = sorted(f["r"]), sorted(f["d"])
+                    for n in STAGES:
+                        known = [[h for side, h in f["picks"][:n] if side == k] for k in (0, 1)]
+                        row.update({f"{k}@{n}": v for k, v in drafts.partial(s, g.patch, *five, *known).items()})
             out.append(row)
             seq += 1
             end = g.start_time + g.duration

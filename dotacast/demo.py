@@ -15,7 +15,9 @@ FIRST = ("Amber Cobalt Crimson Ember Frost Granite Hollow Iron Jade Lunar Marble
 SECOND = "Herons Lanterns Foxes Anchors Comets Badgers".split()
 ITEMS = [("ember_blade", "Ember Blade", 4000), ("river_cloak", "River Cloak", 2400), ("stone_boots", "Stone Boots", 1400),
          ("moon_staff", "Moon Staff", 5200), ("hawk_eye", "Hawk Eye", 2700), ("iron_bark", "Iron Bark", 3600)]
-HEROES = "Archer Bulwark Cinder Druid Echo Falcon Golem Hexer Imp Jester Knight Lancer".split()
+HEROES = [f"{a}{b}" for a in ("", "Dark ", "Storm ", "Elder ", "Wild ") for b in
+          "Archer Bulwark Cinder Druid Echo Falcon Golem Hexer Imp Jester Knight Lancer".split()]
+ORDER = "bbBBbBBpPbbBPppPPpbBbBpP"                    # lower case = the side that picks first
 
 
 def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
@@ -36,7 +38,7 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                           {"leagueid": 2, "tier": "professional", "name": "Demo Circuit"},
                           {"leagueid": 3, "tier": "professional", "name": "Demo Streamers League"}])
     st.upsert("patches", [{"patch": f"D.{i + 1}", "start_time": start + i * 200 * DAY} for i in range(5)])
-    matches, players, buys, scenes, fights, truth, mid, sid = [], [], [], [], [], {}, 10_000, 500
+    matches, players, buys, scenes, fights, drafts, truth, mid, sid = [], [], [], [], [], [], {}, 10_000, 500
     for d in range(days):
         for p in pid:
             skill[p] += rng.normal(0, .015) - .0004 * skill[p]
@@ -75,11 +77,16 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                         brawls.append([t, t + 30, lost if good else dead, dead if good else lost, 1500 if good else -1500, 5, 5, 0])
                     fights.append(dict(match_id=mid, fights=json.dumps(brawls)))
                     scenes.append(dict(match_id=mid, gold=json.dumps(gold.tolist()), events=json.dumps(sorted(ev)), **count))
+                taken = set()
+                sides = ([], [])
                 for base, team, w in ((0, rad, win), (128, dire, not win)):
                     for pos, p in enumerate(roster[team]):
                         q = skill[p] * .15 + .12 * w + rng.normal(0, .12)
                         gpm = max(150, (680, 600, 520, 340, 270)[pos] * (1 + q))
-                        hero, early = int(1 + (p + rng.integers(4)) % 12), int(gpm * 7.2 + rng.normal(0, 200))
+                        hero = next(h for h in (int(1 + (p * 7 + k) % len(HEROES)) for k in rng.permutation(14)) if h not in taken)
+                        taken.add(hero)
+                        sides[base > 0].append(hero)
+                        early = int(gpm * 7.2 + rng.normal(0, 200))
                         parsed = {} if mid % 10 == 0 else dict(      # some replays never get parsed
                             lane_role=1 + pos % 3, lh10=max(0, early // 75), dn10=int(rng.poisson(5)), gold10=early, xp10=int(early * 1.2),
                             gold20=early * 2, obs_placed=int(rng.poisson((0, 1, 1, 5, 9)[pos])), sen_placed=int(rng.poisson((0, 1, 1, 7, 9)[pos])),
@@ -99,11 +106,19 @@ def world(path, days=900, teams=36, end=1_797_000_000, seed=7, per_day=7):
                                             assists=int(max(0, (8, 9, 12, 14, 15)[pos] * (1 + q))), gold_per_min=int(gpm),
                                             xp_per_min=int(gpm * 1.1), last_hits=int(gpm / 2), hero_damage=int(gpm * dur / 25),
                                             tower_damage=int(2000 * (1 + q)), hero_healing=0, net_worth=int(gpm * dur / 60)))
+                first, left = int(rng.integers(2)), [h for h in rng.permutation(len(HEROES)) + 1 if h not in taken]
+                order = [list(rng.permutation(s)) for s in sides]
+                draft = []
+                for c in ORDER:
+                    s = first if c.islower() else 1 - first
+                    draft.append(f"{c.lower()}{s}:{(order[s] if c in 'pP' else left).pop()}")
+                drafts.append(dict(match_id=mid, draft=",".join(draft)))
                 when += dur + 900
     st.upsert("matches", matches)
     st.upsert("player_matches", players)
     st.upsert("purchases", buys)
     st.upsert("scenes", scenes)
     st.upsert("fights", fights)
+    st.upsert("drafts", drafts)
     st.meta("demo", 1)
     return st, truth, roster

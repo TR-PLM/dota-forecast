@@ -76,7 +76,7 @@ def cmd_run(cfg, args):
     fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
     log = forecast.read_log(path)
     graded = forecast.grade(log, load_maps(store, cfg, every=True))
-    data = publish.build(store, cfg, fc, maps, seen, log, graded, skipped, now, cfg["root"] / "public")
+    data = publish.build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, cfg["root"] / "public")
     print(f"{len(fresh)} new forecasts, {len(skipped)} fixtures skipped, {len(graded)} graded")
     for s in skipped[:20]:
         print(f"  skipped {s['a']} v {s['b']}: {s['why']}")
@@ -113,7 +113,7 @@ def cmd_demo(cfg, args):
         forecast.issue(fc, todo, fixtures.Resolver(store, root / "none", known, now), root / "log.csv", now)
     log = forecast.read_log(root / "log.csv")
     graded = forecast.grade(log, known)
-    data = publish.build(store, cfg, fc, known, seen, log, graded, [], now, root / "public", inline=True)
+    data = publish.build(store, cfg, fc, known, lineups, seen, log, graded, [], now, root / "public", inline=True)
     print(f"{len(graded)} graded, {len(data['upcoming'])} upcoming. Open demo/public/index.html")
 
 
