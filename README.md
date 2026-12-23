@@ -39,6 +39,8 @@ To view `public/`, run `python -m http.server -d public`.
 | Describe | `details.py` | KDA, laning, vision and fight markers, item timings, build orders. Set windows and thresholds under `[publish]` in `config.toml` |
 | Signal | `signals.py` | Opponent-adjusted leads at 10 and 20 minutes, results beyond the 20-minute position, hero pools and draft pairings |
 | Tournaments | `events.py`, `data/events.csv` | The Internationals since 2012, Valve's Majors and recent top events: heroes, bans, players, teams, fights and records. Add a league id to the CSV to include another event |
+| Draft | `drafts.py` | Hero priority, first pick, team draft habits, targeted bans, and odds for an unfinished draft |
+| Habits | `habits.py` | Player form, stand-ins, consistency, upsets and playing styles |
 | Predict | `model.py` | Logistic regression on ratings plus those signals. A second version uses the draft. Boosted trees run beside it as a challenger |
 | Explore | `scenarios.py` | In-game odds by minute, gold breakpoints, team playbooks and hero familiarity |
 | Test | `backtest.py` | Retrains every 30 days, scores the next 30, compares with a coin flip and plain Elo |
@@ -56,11 +58,14 @@ Features are fixed before a series starts, and a result counts only once its map
 - **Replay data:** timings, wards, stacks and 10-minute numbers exist only for maps whose replay OpenDota has parsed. Unparsed maps are left out of those averages, not counted as zero.
 - **Item timings** are the first shop purchase. An Aghanim's Shard gained another way has no purchase time.
 - **Item win rates are descriptive.** Teams that are ahead buy faster. The fast versus slow comparison allows for the gold lead at 10 minutes, which reduces that bias but does not remove it.
-- **What feeds the forecast:** laning and 20-minute leads, closing ability and hero-pool depth, listed in `SIGNALS` in `model.py`. Teamfight win rate, Roshan, first-tower, early-kill and smoke habits, patch experience and rest were tested on matches from before the backtest year and did not help, so they only appear in the playbooks. Test any new signal the same way.
-- **Drafts** change the odds in the Scenarios tab only. Published forecasts are issued before the draft.
+- **What feeds the forecast:** laning and 20-minute leads, closing ability and hero-pool depth, listed in `SIGNALS` in `model.py`. Teamfight win rate, picking first, targeted bans, stand-ins, player form, volatility, playing pace and style, Roshan, first-tower, early-kill and smoke habits, patch experience and rest were tested on matches from before the backtest year and did not help, so they only appear in the playbooks. Test any new signal the same way.
+- **Drafts** change the odds in the Scenarios and Draft tabs only. Published forecasts are issued before the draft.
 - **In-game odds** describe typical professional maps at that minute. They do not see heroes' strength over time, cooldowns or buybacks.
 - **Match length** is known only afterwards. Those tables describe habits and are not forecasts.
 - **Teamfights** follow OpenDota's definition: at least three deaths close together. The side with fewer deaths wins; equal deaths go to the gold swing.
+- **The live draft tool** guesses who plays each hero from past maps, right about three times in four. It knows results, experience and pairings, not lanes or roles. Empty slots count as a typical pick for that player.
+- **The simulator** runs in the browser on current ratings: neutral sides, best of three, best-of-five final, no change of form during the event. Brackets with other rules will differ.
+- **Styles** compare the strongest teams with each other. The labels describe kills and objective timing, not quality.
 - **Tournament history** never feeds the ratings, which only use the last `history_days`. OpenDota keeps only a team's latest name, so `data/team_names.csv` restores the names old teams played under. Replays before mid-2016 have no fight or objective timings.
 - **Main stages** are found by date: the last block of play with no gap longer than a week, before the `until` date in `data/events.csv` if one is set. The champion is whoever won the last map.
 - **Smoke timing** is when smokes were bought, not when they were used.
