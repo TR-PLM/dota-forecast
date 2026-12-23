@@ -47,28 +47,28 @@ To view `public/`, run `python -m http.server -d public`.
 | Record | `forecast.py` | Appends to `predictions/log.csv`, never edits. Each run commits it before the site is deployed |
 | Publish | `publish.py`, `site.html` | Static site and CSV files. Refuses to publish stale or implausible data |
 
-Features are fixed before a series starts, and a result counts only once its map has finished. The tests scramble future results and check that no earlier feature moves.
+Features are fixed before a series starts, and a result counts only once its match has finished. The tests scramble future results and check that no earlier feature moves.
 
 ## Known limits
 
 - **Rosters:** a forecast uses each team's most recent five. A stand-in or transfer announced since then is not seen.
 - **Player ratings:** five players who always play together get identical rating changes. Impact, which compares a player with peers at the same farm rank, patch and result, is the better way to separate them.
 - **Farm rank** is net worth order inside the team, not the announced position.
-- **Series odds** treat maps as independent.
-- **Replay data:** timings, wards, stacks and 10-minute numbers exist only for maps whose replay OpenDota has parsed. Unparsed maps are left out of those averages, not counted as zero.
+- **Series odds** treat matches as independent.
+- **Replay data:** timings, wards, stacks and 10-minute numbers exist only for matches whose replay OpenDota has parsed. Unparsed matches are left out of those averages, not counted as zero.
 - **Item timings** are the first shop purchase. An Aghanim's Shard gained another way has no purchase time.
 - **Item win rates are descriptive.** Teams that are ahead buy faster. The fast versus slow comparison allows for the gold lead at 10 minutes, which reduces that bias but does not remove it.
 - **What feeds the forecast:** laning and 20-minute leads, closing ability and hero-pool depth, listed in `SIGNALS` in `model.py`. Teamfight win rate, picking first, targeted bans, stand-ins, player form, volatility, playing pace and style, Roshan, first-tower, early-kill and smoke habits, patch experience and rest were tested on matches from before the backtest year and did not help, so they only appear in the playbooks. Test any new signal the same way.
 - **Drafts** change the odds in the Scenarios and Draft tabs only. Published forecasts are issued before the draft.
-- **In-game odds** describe typical professional maps at that minute. They do not see heroes' strength over time, cooldowns or buybacks.
+- **In-game odds** describe typical professional matches at that minute. They do not see heroes' strength over time, cooldowns or buybacks.
 - **Match length** is known only afterwards. Those tables describe habits and are not forecasts.
 - **Teamfights** follow OpenDota's definition: at least three deaths close together. The side with fewer deaths wins; equal deaths go to the gold swing.
-- **The live draft tool** guesses who plays each hero from past maps, right about three times in four. It knows results, experience and pairings, not lanes or roles. Empty slots count as a typical pick for that player.
-- **Announced tournaments** come from PandaScore twice a day, plus `data/calendar.csv` for events it does not list yet. That file is kept by hand: edit it when an organiser changes something. Once PandaScore lists the same event, its dates win. Dates, prize pools and teams are as complete as the feed. A team shows a rating only when its name matches one with recent maps; add others to `data/aliases.csv`.
+- **The live draft tool** guesses who plays each hero from past matches, right about three times in four. It knows results, experience and pairings, not lanes or roles. Empty slots count as a typical pick for that player.
+- **Announced tournaments** come from PandaScore twice a day, plus `data/calendar.csv` for events it does not list yet. That file is kept by hand: edit it when an organiser changes something. Once PandaScore lists the same event, its dates win. Dates, prize pools and teams are as complete as the feed. A team shows a rating only when its name matches one with recent matches; add others to `data/aliases.csv`.
 - **The simulator** runs in the browser on current ratings: neutral sides, best of three, best-of-five final, no change of form during the event. Brackets with other rules will differ.
 - **Styles** compare the strongest teams with each other. The labels describe kills and objective timing, not quality.
 - **Tournament history** never feeds the ratings, which only use the last `history_days`. OpenDota keeps only a team's latest name, so `data/team_names.csv` restores the names old teams played under. Replays before mid-2016 have no fight or objective timings.
-- **Main stages** are found by date: the last block of play with no gap longer than a week, before the `until` date in `data/events.csv` if one is set. The champion is whoever won the last map.
+- **Main stages** are found by date: the last block of play with no gap longer than a week, before the `until` date in `data/events.csv` if one is set. The champion is whoever won the last match.
 - **Smoke timing** is when smokes were bought, not when they were used.
 - **Closed regions:** teams that rarely meet outside opponents are harder to place against the rest.
 
