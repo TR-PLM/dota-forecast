@@ -288,9 +288,20 @@ async function tournaments(el){
     try{EV=D.events||await(await fetch("events.json?"+D.generated)).json()}catch{el.innerHTML="<h2>Tournaments</h2><p>Tournament data did not load. Reload the page to try again.</p>";return}}
   if(!EV.length){el.innerHTML="<h2>Tournaments</h2><p>No tournaments have been collected yet.</p>";return}
   const kinds=["The International","Majors","Other top events"].filter(k=>EV.some(e=>e.kind===k)),first=EV.find(e=>e.kind==="The International")||EV[0];
-  el.innerHTML=`<h2>Tournaments</h2><p class="quiet">Main stages only. Qualifiers are left out.</p><div class="tools"><label>Tournament<select id="ev">${kinds.map(k=>`<optgroup label="${k}">${EV.filter(e=>e.kind===k).map(e=>`<option value="${e.id}" ${e===first?"selected":""}>${esc(e.name)}</option>`).join("")}</optgroup>`).join("")}</select></label></div><div id="eo"></div><div id="ey"></div>`;
-  $("#ev").onchange=e=>showEvent(EV.find(x=>x.id===+e.target.value));showEvent(first);trend(kinds);
+  const years=[...new Set(EV.map(yearOf))].sort((a,b)=>b-a);
+  el.innerHTML=`<h2>Tournaments</h2><p class="quiet">Main stages only. Qualifiers are left out.</p><div class="tools"><label>Year<select id="eyear">${years.map(y=>`<option>${y}</option>`).join("")}</select></label><label>Tournament<select id="ev"></select></label></div><div id="es"></div><div id="eo"></div><div id="ey"></div>`;
+  const pick=e=>{$("#ev").value=e.id;showEvent(e)};
+  const year=y=>{
+    const list=EV.filter(e=>yearOf(e)===y).sort((a,b)=>a.start-b.start);
+    $("#ev").innerHTML=kinds.filter(k=>list.some(e=>e.kind===k)).map(k=>`<optgroup label="${k}">${list.filter(e=>e.kind===k).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("")}</optgroup>`).join("");
+    $("#es").innerHTML=`<h3>Played in ${y}</h3>${block("Played in "+y,`<table><tr><th class="t">Tournament</th><th class="t">Champion</th><th class="t">Runner-up</th><th>Maps</th><th>Average map</th><th class="t">Dates</th></tr>${list.map(e=>`<tr><td class="t"><button class="link" data-e="${e.id}">${esc(e.name)}</button></td><td class="t">${e.live?"Not settled":esc(e.champion||"")}</td><td class="t">${e.live?"":esc(e.second||"")}</td><td>${e.maps}</td><td style="white-space:nowrap">${e.minutes} min</td><td class="t"><span style="display:block;min-width:130px">${short(e.start)} to ${short(e.stop)}</span></td></tr>`).join("")}</table>`)}`;
+    $("#es").querySelectorAll("button").forEach(b=>b.onclick=()=>{pick(EV.find(x=>x.id===+b.dataset.e));$("#eo").scrollIntoView({block:"start"})});
+    pick(list.find(e=>e.kind==="The International")||list[list.length-1]);
+  };
+  $("#eyear").value=yearOf(first);$("#eyear").onchange=e=>year(+e.target.value);
+  $("#ev").onchange=e=>showEvent(EV.find(x=>x.id===+e.target.value));year(yearOf(first));trend(kinds);
 }
+const yearOf=e=>new Date(e.stop*1000).getUTCFullYear();
 function showEvent(e){
   const f=[[esc(e.champion||"Not settled"),e.live?"won the latest map":"champion"],[esc(e.second||"Not settled"),e.live?"lost the latest map":"runner-up"],[e.maps,"maps"],[e.minutes+" min","average map"],[e.kills,"kills per map"],[e.radiant+"%","won by Radiant"]];
   if(e.first_fight)f.push([time(e.first_fight),"usual first teamfight"],[e.fights_map,"teamfights per map"]);
@@ -312,7 +323,7 @@ function trend(kinds){
   $("#ey").innerHTML=`<h2 style="margin-top:40px">Across the years</h2><div class="tools"><label>Tournaments<select id="yk">${kinds.map(k=>`<option>${k}</option>`).join("")}</select></label><label>Measure<select id="ym">${M.map((m,i)=>`<option value="${i}">${m[1]}</option>`).join("")}</select></label></div><p class="quiet">Patches change the game a lot between events, so compare styles rather than skill.</p><div id="yo"></div>`;
   const draw=()=>{const m=M[$("#ym").value],rows=EV.filter(e=>e.kind===$("#yk").value&&!e.live).sort((a,b)=>a.start-b.start),val=e=>e[m[0]]==null?null:e[m[0]]/(m[3]||1),v=rows.map(val);
     const top=Math.max(...v.map(x=>x||0))*1.05||1,most=e=>e.heroes.slice(0,3).map(h=>`${h.name} ${h.contested}%`).join(", ");
-    $("#yo").innerHTML=block("Across the years",`<table><tr><th class="t">Tournament</th><th class="t">${m[1]}</th><th class="t">Champion</th><th class="t">Most contested</th></tr>${rows.map((e,i)=>`<tr><td class="t">${esc(e.name)}</td><td class="t">${v[i]==null?"not recorded":`<span class="bar" aria-hidden="true" style="width:120px"><i style="width:${100*v[i]/top}%"></i></span>${v[i].toFixed(m[2])}`}</td><td class="t">${esc(e.champion||"")}</td><td class="t"><span style="display:block;min-width:230px">${esc(most(e))}</span></td></tr>`).join("")}</table>`)};
+    $("#yo").innerHTML=block("Across the years",`<table><tr><th class="t">Year</th><th class="t">Tournament</th><th class="t">${m[1]}</th><th class="t">Champion</th><th class="t">Most contested</th></tr>${rows.map((e,i)=>`<tr><td class="t">${yearOf(e)}</td><td class="t">${esc(e.name)}</td><td class="t">${v[i]==null?"not recorded":`<span class="bar" aria-hidden="true" style="width:120px"><i style="width:${100*v[i]/top}%"></i></span>${v[i].toFixed(m[2])}`}</td><td class="t">${esc(e.champion||"")}</td><td class="t"><span style="display:block;min-width:230px">${esc(most(e))}</span></td></tr>`).join("")}</table>`)};
   $("#yk").onchange=$("#ym").onchange=draw;draw();
 }
 const fact=(b,s)=>`<div><b>${b}</b>${s}</div>`;

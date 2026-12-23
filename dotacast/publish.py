@@ -1,6 +1,7 @@
 """Turn ratings, stats, forecasts and grades into a static site plus CSV downloads."""
 import csv
 import json
+import time
 import shutil
 from pathlib import Path
 
@@ -205,8 +206,8 @@ def build(store, cfg, fc, maps, seen, log, graded, skipped, now, out, inline=Fal
     else:
         (out / "data.json").write_text(text, encoding="utf-8")
         (out / "events.json").write_text(json.dumps(history, separators=(",", ":"), default=int), encoding="utf-8")
-        write_csv(out / "tournament_heroes.csv", [{"event": e["name"], **h} for e in history for h in e["heroes"]])
-        write_csv(out / "tournament_players.csv", [{"event": e["name"], **p} for e in history for p in e["players"]])
+        write_csv(out / "tournament_heroes.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **h} for e in history for h in e["heroes"]])
+        write_csv(out / "tournament_players.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **p} for e in history for p in e["players"]])
         write_csv(out / "teams.csv", teams)
         write_csv(out / "players.csv", everyone)   # everyone active, including small samples
         write_csv(out / "forecasts.csv", log)
