@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dotacast import backtest, config, demo, details, events, fixtures, forecast, ingest, publish, scenarios, signals
+from dotacast import backtest, config, demo, details, drafts, events, fixtures, forecast, habits, ingest, publish, scenarios, signals
 from dotacast.model import fit, predict_map, series, usable
 from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
 from dotacast.ratings import FEATURES, Ratings, replay
@@ -335,6 +335,55 @@ def test_old_names_and_show_matches(cfg):
     assert len(events.without_all_stars(m)) == 3 and events.champion(m) == (1, 2)
 
 
+def test_drafts(league, cfg):
+    st, maps, lineups, _, seen = league
+    d = drafts.load(st, maps.match_id)
+    order = drafts.usual_order(d, maps)
+    assert len(d) == len(maps) and [p for p, _ in order].count(1) == 10 and order[7][1] == 1
+    mid = maps.match_id.iloc[-1]
+    assert {h for p, s, h in d[mid] if p and s == 0} == set(seen[mid]["r"].values())
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
+    table = drafts.priority(maps.tail(300), d, fc.prior, {})
+    assert abs(sum(h["picks"] for h in table["heroes"]) - 3000) < 100 and all(h["won"] <= h["picks"] for h in table["heroes"])
+    assert abs(drafts.first_pick(maps, d, fc.prior)[0]["edge"]) < 3        # the demo gives no edge to either
+    # the best pairing, and an unfinished draft that agrees with the full one once it is full
+    used = {1: {10: 9}, 2: {11: 9}, 3: {}, 4: {}, 5: {}}
+    assert drafts.assign((1, 2, 3, 4, 5), [11, 10], used) == {1: 10, 2: 11}
+    a, b = lineups[mid]
+    x, y = [seen[mid][k] for k in "rd"]
+    part = drafts.partial(fc.signals, fc.patch, a, b, list(x.values()), list(y.values()))
+    guess = [drafts.assign(five, list(h.values()), fc.signals.heroes) for five, h in ((a, x), (b, y))]
+    full = fc.signals.draft(fc.patch, 1, 2, *guess)
+    assert all(abs(part[k] - full[k]) < 1e-9 for k in part)
+    flip = drafts.partial(fc.signals, fc.patch, b, a, list(y.values()), list(x.values()))
+    assert all(abs(part[k] + flip[k]) < 1e-9 for k in part)
+
+
+def test_targeted_bans_are_spotted():
+    # heroes 1 to 60; opponents always ban hero 7 against team 1 and nobody else
+    rng, rows, d = np.random.default_rng(0), [], {}
+    for i in range(80):
+        a, b = (1, 2) if i % 2 else (3, 4)
+        h = [int(x) for x in rng.permutation(np.arange(8, 60))[:24]]
+        steps = [(i in (7, 8, 12, 13, 14, 15, 16, 17, 22, 23), n % 2, x) for n, x in enumerate(h) for i in [n]]
+        if a == 1:
+            steps[1] = (False, 1, 7)
+        d[i] = steps
+        rows.append(dict(match_id=i, radiant_team_id=a, dire_team_id=b, radiant_win=1, patch="p", start_time=i))
+    books = drafts.team_books(pd.DataFrame(rows), d, {}, {7: "Seven"}, {50: "Ace"}, {1: (50, 51, 52, 53, 54)}, {50: {7: 30}})
+    assert books[1]["target"][0][:4] == ["Seven", "Ace", 40, 100] and not any(t[0] == "Seven" for k in (2, 3, 4) for t in books[k]["target"])
+
+
+def test_stand_ins_and_form():
+    core, sub = (1, 2, 3, 4, 5), (1, 2, 3, 4, 9)
+    maps = pd.DataFrame([dict(match_id=i, start_time=i * DAY, radiant_team_id=1, dire_team_id=2, radiant_win=1, series_id=0) for i in range(120)])
+    five = {i: (sub if i in (115, 118) else core, (11, 12, 13, 14, 15)) for i in range(120)}
+    _, usual, teams = habits.stand_ins(maps, five, dict.fromkeys(range(120), .5), 120 * DAY, days=20)
+    assert set(usual[1]) == set(core) and teams[1]["1"] == [2, 2, 50] and teams[1]["0"][1] == 17
+    g = pd.DataFrame({"start_time": range(60), "impact": [0.0, .2] * 20 + [1.0, 1.2] * 10})
+    assert habits.player_form(g)[0] == 1.0 and habits.player_form(g.head(30)) is None
+
+
 def test_name_matching():
     assert fixtures.norm("Team Liquid") == fixtures.norm("liquid")
     assert fixtures.norm("Team Esports")            # never collapses to nothing
@@ -388,7 +437,7 @@ def test_site_builds_and_blocks_bad_data(league, cfg, tmp_path):
     st.upsert("players", [{"account_id": 1000, "name": "</script><img src=x>", "country_code": None}])
     fc = forecast.Forecaster(maps, lineups, cfg, seen)
     now = fc.data_through + 60
-    data = publish.build(st, cfg, fc, maps, seen, [], [], [], now, tmp_path / "public", inline=True)
+    data = publish.build(st, cfg, fc, maps, lineups, seen, [], [], [], now, tmp_path / "public", inline=True)
     assert "</script><img" not in (tmp_path / "public" / "index.html").read_text()
     assert len(data["teams"]) == 24 and data["players"]
     assert publish.problems(data, maps, now) == []
