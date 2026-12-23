@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dotacast import backtest, config, demo, details, drafts, events, fixtures, forecast, habits, ingest, publish, scenarios, signals
+from dotacast import backtest, config, demo, details, drafts, events, fixtures, forecast, habits, ingest, publish, scenarios, signals, swings
 from dotacast.model import fit, predict_map, series, usable
 from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
 from dotacast.ratings import FEATURES, Ratings, replay
@@ -34,7 +34,8 @@ def test_series_probabilities():
     assert series(.6, 1)[0] == pytest.approx(.6)
     assert series(.6, 3)[0] == pytest.approx(.648)
     assert series(.6, 5)[0] == pytest.approx(.68256)
-    assert series(.6, 2) == pytest.approx((.36, .48, .16))
+    a, draw, b = series(.6, 2)                          # fewer draws than independent maps, but the same chance per map
+    assert .38 < draw < .47 and a + draw / 2 == pytest.approx(.6, abs=1e-4) and series(.4, 2)[2] == pytest.approx(a)
     assert sum(series(.37, 5)) == pytest.approx(1)
 
 
@@ -290,6 +291,33 @@ def test_scenarios(league, cfg):
     league_avg, books = scenarios.playbooks(s, int(maps.start_time.max()), 180)
     book = next(iter(books.values()))
     assert sum(x[0] for x in book["length"]) == book["maps"]
+
+
+def test_win_chance_through_a_match(league, cfg):
+    st, maps, lineups, _, seen = league
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
+    s = scenarios.load_scenes(st, maps, fc.prior)
+    live = scenarios.live_model(s)
+    chances = swings.curves(live, s)
+    g = s.iloc[0]
+    assert chances[g.match_id][0] == pytest.approx(min(.98, max(.02, g.prior)))        # starts at the forecast
+    snap, w = scenarios.snapshot(s.iloc[:1], 20), live["minutes"][2]                    # and agrees with the Scenarios tab
+    z = w["b"] + sum(a * float(snap[c].iloc[0]) for a, c in zip(w["w"], scenarios.STATE))
+    assert chances[g.match_id][20] == pytest.approx(1 / (1 + np.exp(-z)))
+    ev = [[500, "Rd"], [900, "Rr"], [1100, "meleer"]]
+    x = swings.state([0] * 30, ev, 1700)
+    assert len(x) == 29 and list(x[[9, 13, 15, 19, 20], 3]) == [-1, -1, 1, 1, 0] and list(x[[18, 19], 2]) == [0, 1]
+    p = np.array([.5] * 10 + [.8] * 10 + [.3, 1.0])
+    found = swings.moments(p, [[570, "Rd"]], [[560, 600, 1, 4, 900, 5, 5, 0]])
+    assert [(a, z) for a, z, *_ in found] == [(9, 11), (20, 21)] and found[0][2] == pytest.approx(.3)
+    assert found[0][3] == [["f", 1, 4, 1], ["d", [["Roshan", 1]]]] and found[1][3] == [["end"]]
+    # the two teams' records mirror each other, so nothing is won or deserved twice
+    luck = swings.team_luck(s, chances, 1)
+    n = sum(len(chances[i]) > 20 for i in s.match_id)
+    assert sum(v[0] for v in luck.values()) == 2 * n and sum(v[1] for v in luck.values()) == n
+    assert sum(v[2] for v in luck.values()) == pytest.approx(n, abs=2)
+    c = swings.crossings(s, chances)
+    assert sum(r[3] == "closed" for r in c) == sum(r[3] == "rescued" for r in c)
 
 
 def test_fights_add_up():
