@@ -7,6 +7,8 @@ import unicodedata
 
 import requests
 
+TIERS = ["s", "a", "b", "c", "d"]
+
 
 def norm(name):
     s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
@@ -28,27 +30,71 @@ def from_csv(path):
                 for r in csv.DictReader(f) if r.get("fixture_id")]
 
 
+def pages(path, token, http):
+    for page in range(1, 6):
+        r = http.get(f"https://api.pandascore.co/dota2/{path}", timeout=30,
+                     params={"per_page": 100, "page": page}, headers={"Authorization": f"Bearer {token}"})
+        if r.status_code != 200:
+            raise RuntimeError(f"PandaScore returned HTTP {r.status_code}")
+        body = r.json()
+        yield from body
+        if len(body) < 100:
+            break
+
+
+def event_name(league, serie):
+    return " ".join(x for x in ((league or {}).get("name"), (serie or {}).get("full_name")) if x)
+
+
 def from_pandascore(token=None, http=requests):
     token = token or os.environ.get("PANDASCORE_TOKEN", "")
     if not token:
         return []
     out = []
-    for page in range(1, 6):
-        r = http.get("https://api.pandascore.co/dota2/matches/upcoming", timeout=30,
-                     params={"per_page": 100, "page": page}, headers={"Authorization": f"Bearer {token}"})
-        if r.status_code != 200:
-            raise RuntimeError(f"PandaScore returned HTTP {r.status_code}")
-        body = r.json()
-        for m in body:
-            teams = [o["opponent"]["name"] for o in m.get("opponents") or [] if o.get("type") == "Team"]
-            when = m.get("begin_at") or m.get("scheduled_at")
-            if len(teams) == 2 and when and m.get("status") == "not_started" and m.get("number_of_games") in (1, 2, 3, 5):
-                event = " ".join(x for x in ((m.get("league") or {}).get("name"), (m.get("serie") or {}).get("full_name")) if x)
-                out.append({"fixture_id": f"ps-{m['id']}", "start": stamp(when), "a": teams[0], "b": teams[1],
-                            "best_of": m["number_of_games"], "event": event})
-        if len(body) < 100:
-            break
+    for m in pages("matches/upcoming", token, http):
+        teams = [o["opponent"]["name"] for o in m.get("opponents") or [] if o.get("type") == "Team"]
+        when = m.get("begin_at") or m.get("scheduled_at")
+        if len(teams) == 2 and when and m.get("status") == "not_started" and m.get("number_of_games") in (1, 2, 3, 5):
+            out.append({"fixture_id": f"ps-{m['id']}", "start": stamp(when), "a": teams[0], "b": teams[1],
+                        "best_of": m["number_of_games"], "event": event_name(m.get("league"), m.get("serie"))})
     return out
+
+
+def tournaments(token=None, http=requests):
+    """Events under way or announced. PandaScore calls an event a serie and its stages tournaments."""
+    token = token or os.environ.get("PANDASCORE_TOKEN", "")
+    if not token:
+        return None
+    out = {}
+
+    def event(serie, league):
+        return out.setdefault(serie["id"], {
+            "id": serie["id"], "name": event_name(league, serie), "start": serie.get("begin_at") and stamp(serie["begin_at"]),
+            "stop": serie.get("end_at") and stamp(serie["end_at"]), "tier": None, "prize": None, "stages": {}, "teams": []})
+
+    def stage(e, t):
+        s = e["stages"].setdefault(t["id"], {"name": t.get("name") or "", "start": None, "stop": None})
+        for k, v in (("start", t.get("begin_at")), ("stop", t.get("end_at"))):
+            s[k] = stamp(v) if v else s[k]
+        tier = t.get("tier")
+        if tier in TIERS and (e["tier"] is None or TIERS.index(tier) < TIERS.index(e["tier"])):
+            e["tier"] = tier
+        e["prize"] = e["prize"] or t.get("prizepool")
+    for when in ("running", "upcoming"):
+        for s in pages(f"series/{when}", token, http):
+            e = event(s, s.get("league"))
+            for t in s.get("tournaments") or []:
+                stage(e, t)
+        for t in pages(f"tournaments/{when}", token, http):       # these carry the teams
+            if t.get("serie"):
+                e = event(t["serie"], t.get("league"))
+                stage(e, t)
+                e["teams"] += [x["name"] for x in t.get("teams") or [] if x.get("name") and x["name"] not in e["teams"]]
+    for e in out.values():
+        e["stages"] = sorted(e["stages"].values(), key=lambda s: (s["start"] is None, s["start"] or 0))
+        starts, stops = ([s[k] for s in e["stages"] if s[k]] for k in ("start", "stop"))
+        e["start"], e["stop"] = e["start"] or min(starts, default=None), max([*stops, e["stop"] or 0]) or None
+    return sorted(out.values(), key=lambda e: (e["start"] is None, e["start"] or 0))
 
 
 class Resolver:

@@ -72,11 +72,18 @@ def cmd_run(cfg, args):
     except Exception as e:                            # ratings still publish if the fixture feed is down
         print(f"Fixture feed unavailable: {type(e).__name__}: {e}")
     resolve = fixtures.Resolver(store, cfg["root"] / "data" / "aliases.csv", maps, now)
+    try:
+        coming = fixtures.tournaments()
+        for e in coming or ():
+            print(f"  event {e['name']} | tier {e['tier']} | {len(e['stages'])} stages | {len(e['teams'])} teams | {when(e['start']) if e['start'] else 'no date'}")
+    except Exception as e:
+        coming = None
+        print(f"Tournament feed unavailable: {type(e).__name__}: {e}")
     stale = now - fc.data_through > 5 * publish.DAY
     fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
     log = forecast.read_log(path)
     graded = forecast.grade(log, load_maps(store, cfg, every=True))
-    data = publish.build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, cfg["root"] / "public")
+    data = publish.build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, cfg["root"] / "public", coming=coming, resolve=resolve)
     print(f"{len(fresh)} new forecasts, {len(skipped)} fixtures skipped, {len(graded)} graded")
     for s in skipped[:20]:
         print(f"  skipped {s['a']} v {s['b']}: {s['why']}")
@@ -113,7 +120,12 @@ def cmd_demo(cfg, args):
         forecast.issue(fc, todo, fixtures.Resolver(store, root / "none", known, now), root / "log.csv", now)
     log = forecast.read_log(root / "log.csv")
     graded = forecast.grade(log, known)
-    data = publish.build(store, cfg, fc, known, lineups, seen, log, graded, [], now, root / "public", inline=True)
+    five = [names[t] for t in fc.ratings.teams][:10]
+    coming = [{"id": 1, "name": "Demo Winter Cup", "start": now - 2 * publish.DAY, "stop": now + 5 * publish.DAY, "tier": "a", "prize": "250000 United States Dollar",
+               "stages": [{"name": "Playoffs", "start": now + publish.DAY, "stop": now + 5 * publish.DAY}], "teams": five},
+              {"id": 2, "name": "Demo Spring Major", "start": now + 40 * publish.DAY, "stop": None, "tier": "s", "prize": None, "stages": [], "teams": []}]
+    data = publish.build(store, cfg, fc, known, lineups, seen, log, graded, [], now, root / "public", inline=True,
+                         coming=coming, resolve=fixtures.Resolver(store, root / "none", known, now))
     print(f"{len(graded)} graded, {len(data['upcoming'])} upcoming. Open demo/public/index.html")
 
 

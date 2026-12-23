@@ -313,6 +313,7 @@ function simulator(el){
   if(M.ids.length<4){el.innerHTML="<h2>Tournament simulator</h2><p>Not enough active teams yet.</p>";return}
   const all=M.ids.map((id,i)=>[nm[id],i]).sort((x,y)=>x[0].localeCompare(y[0])),events={};
   for(const f of D.upcoming)for(const t of[f.team_a,f.team_b]){const i=M.ids.indexOf(t);if(i>=0)(events[f.event]??=new Set).add(i)}
+  for(const e of D.calendar||[]){const v=e.teams.map(t=>M.ids.indexOf(t.id)).filter(i=>i>=0);if(v.length)events[e.name]=new Set([...v,...(events[e.name]||[])])}
   const ready=Object.entries(events).filter(e=>e[1].size>=4),sizes=[4,8,16].filter(n=>n<=M.ids.length);
   el.innerHTML=`<h2>Tournament simulator</h2><p class="quiet">Plays a tournament 20,000 times with today\u2019s ratings. Choose the teams and format, with the top seed first.</p>
   <div class="tools"><label>Format<select id="sf"><option value="double">Double elimination</option><option value="single">Single elimination</option><option value="groups">Two groups, then double elimination</option></select></label>
@@ -329,6 +330,7 @@ function simulator(el){
     const n=+$("#sn").value,by=(x,y)=>D.teams.find(t=>t.id===M.ids[y]).strength-D.teams.find(t=>t.id===M.ids[x]).strength,first=$("#se").value===""?[]:[...ready[$("#se").value][1]].sort(by),rest=M.ids.map((_,i)=>i).filter(i=>!first.includes(i)),ids=[...first,...rest].slice(0,n).sort(by);
     $("#st").innerHTML=ids.map((k,i)=>`<label>Seed ${i+1}<select>${all.map(([t,j])=>`<option value="${j}" ${j===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`).join("");el.querySelectorAll("#st select").forEach(s=>s.onchange=run);run()};
   ["#sf","#sn","#se"].forEach(s=>$(s).onchange=fill);fill();
+  simulateWith=name=>{const i=ready.findIndex(e=>e[0]===name);if(i<0)return;const k=ready[i][1].size;$("#se").value=i;$("#sn").value=sizes.filter(n=>n<=k).at(-1)||sizes[0];fill()};
 }
 function table(el,cols,rows,open,start,limit=50){
   let key=start,desc=true,q="";
@@ -422,13 +424,42 @@ const heroBox=(h,w)=>show(h.name,`<p class="quiet">${esc(w.label)}: ${h.maps} ma
   <h3>Common build orders</h3><p class="quiet">First three big items, leaving out boots.</p>
   ${h.builds.length?block("Build orders",`<table><tr><th class="t">Build</th><th>Maps</th><th>Won</th><th>Complete by</th></tr>${h.builds.map(b=>`<tr><td class="t" style="white-space:normal;min-width:220px">${b[0].map(esc).join(", then ")}</td><td>${b[1]}</td><td>${pct(b[2]/b[1])}</td><td>${time(b[3])}</td></tr>`).join("")}</table>`):"<p>No build order has been repeated often enough yet.</p>"}`,[]);
 let EV;
+const TIER={s:"Top tier",a:"Second tier",b:"Third tier",c:"Fourth tier",d:"Fifth tier"};
+const money=p=>{const m=/^\s*([\d.,\s]+)\s+(.+)$/.exec(p||"");if(!m)return p||"";const n=+m[1].replace(/[^\d]/g,"");return({"United States Dollar":"$","Euro":"\u20ac","British Pound":"\u00a3"}[m[2]]??"")+n.toLocaleString("en-GB")+(/Dollar|Euro|Pound/.test(m[2])?"":" "+m[2])};
+let simulateWith=()=>{};
+function comingUp(el){
+  const C=D.calendar,now=Date.now()/1000;
+  if(!C){el.innerHTML="<h2>Coming up</h2><p>The tournament calendar could not be loaded in the last update. It is tried again twice a day.</p>";return}
+  const on=C.filter(e=>!e.stop||e.stop>now-43200);
+  if(!on.length){el.innerHTML="<h2>Coming up</h2><p>No tournaments are announced at the moment.</p>";return}
+  const big=on.some(e=>e.tier==="s"||e.tier==="a");
+  el.innerHTML=`<h2>Coming up</h2><p class="quiet">Tournaments under way or announced, from PandaScore. Teams and dates fill in as organisers confirm them. Select one for its teams and stages.</p>
+  <div class="tools"><label>Show<select id="cs"><option value="">All tournaments</option>${big?`<option value="sa">Top two tiers</option>`:""}<option value="on">Under way</option><option value="next">Not started</option></select></label></div><div id="cl"></div>`;
+  const dates=e=>e.start?`${long(e.start)}${e.stop?` to ${long(e.stop)}`:""}`:"To be announced";
+  const paint=()=>{const f=$("#cs").value,v=on.filter(e=>f===""||(f==="sa"?"sa".includes(e.tier||"-"):f==="on"?e.start&&e.start<=now:!e.start||e.start>now));
+    $("#cl").innerHTML=v.length?block("Coming up",`<table><tr><th class="t">Tournament</th><th class="t">Dates</th><th class="t">Level</th><th>Prize pool</th><th>Teams named</th></tr>${v.map(e=>`<tr><td class="t"><button data-c="${e.id}">${esc(e.name)}</button>${e.start&&e.start<=now?" (under way)":""}</td><td class="t"><span style="display:block;min-width:130px">${dates(e)}</span></td><td class="t">${TIER[e.tier]||"Not rated"}</td><td>${e.prize?esc(money(e.prize)):""}</td><td>${e.teams.length||"none yet"}</td></tr>`).join("")}</table>`):"<p>Nothing matches.</p>";
+    $("#cl").querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>eventBox(on.find(e=>e.id===+b.dataset.c),dates))};
+  $("#cs").onchange=paint;paint();
+}
+function eventBox(e,dates){
+  const T=Object.fromEntries(D.teams.map((t,i)=>[t.id,{...t,rank:i+1}])),v=e.teams.map(t=>({...t,r:T[t.id]})).sort((a,b)=>(a.r?a.r.rank:1e9)-(b.r?b.r.rank:1e9)||a.name.localeCompare(b.name)),games=D.upcoming.filter(m=>m.event===e.name);
+  const ids=v.map(t=>D.matchup.ids.indexOf(t.id)).filter(i=>i>=0);
+  show(e.name,`<p class="quiet">${dates(e)}. ${TIER[e.tier]||"Level not rated"}.${e.prize?` Prize pool ${esc(money(e.prize))}.`:""}</p>
+  ${e.stages.length?`<h3>Stages</h3>${block("Stages",`<table>${e.stages.map(s=>`<tr><td class="t">${esc(s.name)}</td><td class="t">${dates(s)}</td></tr>`).join("")}</table>`)}`:""}
+  <h3>Teams</h3>${v.length?`<p class="quiet">Strength is the average chance of winning a map against the best active teams.</p>${block("Teams",`<table><tr><th class="t">Team</th><th>Our rank</th><th>Strength</th></tr>${v.map(t=>`<tr><td class="t">${esc(t.name)}</td><td>${t.r?t.r.rank:"not rated"}</td><td>${t.r?pct(t.r.strength,1):""}</td></tr>`).join("")}</table>`)}`:"<p>No teams have been named yet.</p>"}
+  ${ids.length>=4?`<p style="margin-top:14px"><button class="close" style="float:none" id="cg">Simulate with these teams</button></p>`:""}
+  ${games.length?`<h3>Forecasts</h3>${games.map(matchCard).join("")}`:""}`);
+  if($("#cg"))$("#cg").onclick=()=>{$("#box").close();simulateWith(e.name);go("simulator",true);scrollTo(0,0)};
+}
 async function tournaments(el){
-  if(!EV){el.innerHTML="<h2>Tournaments</h2><p>Loading</p>";
-    try{EV=D.events||await(await fetch("events.json?"+D.generated)).json()}catch{el.innerHTML="<h2>Tournaments</h2><p>Tournament data did not load. Reload the page to try again.</p>";return}}
-  if(!EV.length){el.innerHTML="<h2>Tournaments</h2><p>No tournaments have been collected yet.</p>";return}
+  if(!$("#ec")){el.innerHTML=`<div id="ec"></div><div id="ed" style="margin-top:40px"></div>`;comingUp($("#ec"))}
+  el=$("#ed");
+  if(!EV){el.innerHTML="<h2>Past tournaments</h2><p>Loading</p>";
+    try{EV=D.events||await(await fetch("events.json?"+D.generated)).json()}catch{el.innerHTML="<h2>Past tournaments</h2><p>Tournament data did not load. Reload the page to try again.</p>";return}}
+  if(!EV.length){el.innerHTML="<h2>Past tournaments</h2><p>No tournaments have been collected yet.</p>";return}
   const kinds=["The International","Majors","Other top events"].filter(k=>EV.some(e=>e.kind===k)),first=EV.find(e=>e.kind==="The International")||EV[0];
   const years=[...new Set(EV.map(yearOf))].sort((a,b)=>b-a);
-  el.innerHTML=`<h2>Tournaments</h2><p class="quiet">Main stages only. Qualifiers are left out.</p><div class="tools"><label>Year<select id="eyear">${years.map(y=>`<option>${y}</option>`).join("")}</select></label><label>Tournament<select id="ev"></select></label></div><div id="es"></div><div id="eo"></div><div id="ey"></div>`;
+  el.innerHTML=`<h2>Past tournaments</h2><p class="quiet">Main stages only. Qualifiers are left out.</p><div class="tools"><label>Year<select id="eyear">${years.map(y=>`<option>${y}</option>`).join("")}</select></label><label>Tournament<select id="ev"></select></label></div><div id="es"></div><div id="eo"></div><div id="ey"></div>`;
   const pick=e=>{$("#ev").value=e.id;showEvent(e)};
   const year=y=>{
     const list=EV.filter(e=>yearOf(e)===y).sort((a,b)=>a.start-b.start);

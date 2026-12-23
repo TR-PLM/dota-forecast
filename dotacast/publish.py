@@ -1,6 +1,7 @@
 """Turn ratings, stats, forecasts and grades into a static site plus CSV downloads."""
 import csv
 import json
+import re
 import time
 import shutil
 from pathlib import Path
@@ -180,6 +181,15 @@ def team_habits(store, fc, maps, lineups, seen, names, people, ids, cfg, now):
     return {"changes": changes, "styles": style, "upsets": habits.upsets(maps, prior, names, now, known=ids)}, per
 
 
+def calendar(coming, resolve, cfg, now):
+    """Announced events with their teams matched to ratings where the name is recognised. None when the feed failed."""
+    if coming is None:
+        return None
+    skip = re.compile(cfg["data"]["exclude_leagues"])
+    return [{**e, "teams": [{"name": t, "id": resolve(t) if resolve else None} for t in e["teams"]]}
+            for e in coming if not skip.search(e["name"]) and (e["stop"] is None or e["stop"] > now - DAY / 2)]
+
+
 def track_record(graded):
     if not graded:
         return {"n": 0, "rows": [], "calibration": []}
@@ -204,7 +214,7 @@ def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items
             w.writerows(rows)
 
 
-def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, inline=False):
+def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, inline=False, coming=None, resolve=None):
     c, out = cfg["publish"], Path(out)
     names = dict(store.db.execute("SELECT team_id, name FROM teams WHERE name IS NOT NULL AND name != ''"))
     people = dict(store.db.execute("SELECT account_id, name FROM players WHERE name IS NOT NULL AND name != ''"))
@@ -228,7 +238,7 @@ def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, i
             "model": fc.version, "maps_rated": len(maps), "teams": teams,
             "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
             "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "drafting": drafting, "habits": other, "heroes": hero_tables(store, maps, cfg, now),
-            "upcoming": upcoming, "skipped": skipped, "track": track_record(graded),
+            "upcoming": upcoming, "skipped": skipped, "calendar": calendar(coming, resolve, cfg, now), "track": track_record(graded),
             "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
             "backtest": json.loads(report.read_text()) if report.exists() else None}
     if drafting:
