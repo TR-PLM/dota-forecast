@@ -79,6 +79,7 @@ def cmd_run(cfg, args):
     except Exception as e:
         coming = None
         print(f"Tournament feed unavailable: {type(e).__name__}: {e}")
+    coming = fixtures.merge(coming, fixtures.announced(cfg["home"] / "data" / "calendar.csv"))
     stale = now - fc.data_through > 5 * publish.DAY
     fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
     log = forecast.read_log(path)

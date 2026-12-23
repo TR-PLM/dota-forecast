@@ -43,7 +43,7 @@ def pages(path, token, http):
 
 
 def event_name(league, serie):
-    return " ".join(x for x in ((league or {}).get("name"), (serie or {}).get("full_name")) if x)
+    return " ".join(" ".join(x for x in ((league or {}).get("name"), (serie or {}).get("full_name")) if x).split())
 
 
 def from_pandascore(token=None, http=requests):
@@ -95,6 +95,36 @@ def tournaments(token=None, http=requests):
         starts, stops = ([s[k] for s in e["stages"] if s[k]] for k in ("start", "stop"))
         e["start"], e["stop"] = e["start"] or min(starts, default=None), max([*stops, e["stop"] or 0]) or None
     return sorted(out.values(), key=lambda e: (e["start"] is None, e["start"] or 0))
+
+
+def announced(path):
+    """Events entered by hand in data/calendar.csv, for what the feed does not list yet."""
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as f:
+        return [{"id": -i, "name": r["name"], "start": r["start"] and stamp(r["start"] + "T12:00:00Z"), "stop": r["stop"] and stamp(r["stop"] + "T12:00:00Z"),
+                 "tier": r["tier"] or None, "prize": r["prize"] or None, "stages": [], "teams": [t for t in r["teams"].split(";") if t],
+                 "where": r["where"], "slots": int(r["slots"]) if r["slots"] else None, "note": r["note"], "source": r["source"]}
+                for i, r in enumerate(csv.DictReader(f), 1)]
+
+
+def merge(feed, listed):
+    """The feed wins on dates and stages; the list fills gaps and adds events the feed does not have."""
+    def key(name):
+        return [w for w in re.findall(r"[a-z0-9]+", name.lower()) if not re.fullmatch(r"20\d\d", w)]
+    out = [dict(e) for e in feed or []]
+    for e in listed:
+        same = next((x for x in out if key(x["name"]) == key(e["name"])), None)
+        if same is None:
+            out.append(e)
+            continue
+        for k, v in e.items():
+            if k == "teams":
+                have = {norm(t) for t in same["teams"]}
+                same["teams"] = same["teams"] + [t for t in v if norm(t) not in have]
+            elif not same.get(k):
+                same[k] = v
+    return sorted(out, key=lambda e: (not e["start"], e["start"] or 0))
 
 
 class Resolver:

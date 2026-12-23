@@ -315,7 +315,7 @@ function simulator(el){
   for(const f of D.upcoming)for(const t of[f.team_a,f.team_b]){const i=M.ids.indexOf(t);if(i>=0)(events[f.event]??=new Set).add(i)}
   for(const e of D.calendar||[]){const v=e.teams.map(t=>M.ids.indexOf(t.id)).filter(i=>i>=0);if(v.length)events[e.name]=new Set([...v,...(events[e.name]||[])])}
   const ready=Object.entries(events).filter(e=>e[1].size>=4),sizes=[4,8,16].filter(n=>n<=M.ids.length);
-  el.innerHTML=`<h2>Tournament simulator</h2><p class="quiet">Plays a tournament 20,000 times with today\u2019s ratings. Choose the teams and format, with the top seed first.</p>
+  el.innerHTML=`<h2>Tournament simulator</h2><p class="quiet">Plays a tournament 20,000 times with today\u2019s ratings. Choose the teams and format, with the top seed first. If an event has fewer teams named than the bracket needs, the highest-rated others fill the gaps.</p>
   <div class="tools"><label>Format<select id="sf"><option value="double">Double elimination</option><option value="single">Single elimination</option><option value="groups">Two groups, then double elimination</option></select></label>
   <label>Teams<select id="sn">${sizes.map(n=>`<option ${n===8?"selected":""}>${n}</option>`).join("")}</select></label>
   <label>Fill with<select id="se"><option value="">Highest rated teams</option>${ready.map((e,i)=>`<option value="${i}">${esc(e[0])}</option>`).join("")}</select></label></div>
@@ -330,7 +330,7 @@ function simulator(el){
     const n=+$("#sn").value,by=(x,y)=>D.teams.find(t=>t.id===M.ids[y]).strength-D.teams.find(t=>t.id===M.ids[x]).strength,first=$("#se").value===""?[]:[...ready[$("#se").value][1]].sort(by),rest=M.ids.map((_,i)=>i).filter(i=>!first.includes(i)),ids=[...first,...rest].slice(0,n).sort(by);
     $("#st").innerHTML=ids.map((k,i)=>`<label>Seed ${i+1}<select>${all.map(([t,j])=>`<option value="${j}" ${j===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`).join("");el.querySelectorAll("#st select").forEach(s=>s.onchange=run);run()};
   ["#sf","#sn","#se"].forEach(s=>$(s).onchange=fill);fill();
-  simulateWith=name=>{const i=ready.findIndex(e=>e[0]===name);if(i<0)return;const k=ready[i][1].size;$("#se").value=i;$("#sn").value=sizes.filter(n=>n<=k).at(-1)||sizes[0];fill()};
+  simulateWith=name=>{const i=ready.findIndex(e=>e[0]===name);if(i<0)return;const k=ready[i][1].size;$("#se").value=i;$("#sn").value=sizes.find(n=>n>=k)||sizes.at(-1);fill()};
 }
 function table(el,cols,rows,open,start,limit=50){
   let key=start,desc=true,q="";
@@ -429,22 +429,23 @@ const money=p=>{const m=/^\s*([\d.,\s]+)\s+(.+)$/.exec(p||"");if(!m)return p||""
 let simulateWith=()=>{};
 function comingUp(el){
   const C=D.calendar,now=Date.now()/1000;
-  if(!C){el.innerHTML="<h2>Coming up</h2><p>The tournament calendar could not be loaded in the last update. It is tried again twice a day.</p>";return}
+  if(!C){el.innerHTML="<h2>Coming up</h2><p>The tournament calendar could not be loaded in the last update. It is tried again at the next one.</p>";return}
   const on=C.filter(e=>!e.stop||e.stop>now-43200);
   if(!on.length){el.innerHTML="<h2>Coming up</h2><p>No tournaments are announced at the moment.</p>";return}
   const big=on.some(e=>e.tier==="s"||e.tier==="a");
-  el.innerHTML=`<h2>Coming up</h2><p class="quiet">Tournaments under way or announced, from PandaScore. Teams and dates fill in as organisers confirm them. Select one for its teams and stages.</p>
-  <div class="tools"><label>Show<select id="cs"><option value="">All tournaments</option>${big?`<option value="sa">Top two tiers</option>`:""}<option value="on">Under way</option><option value="next">Not started</option></select></label></div><div id="cl"></div>`;
+  el.innerHTML=`<h2>Coming up</h2><p class="quiet">Tournaments under way or announced, from PandaScore and organisers\u2019 announcements. Teams and dates fill in as they are confirmed. Select one for its teams and stages.</p>
+  <div class="tools"><label>Show<select id="cs"><option value="">All tournaments</option>${big?`<option value="sa">Top two tiers</option>`:""}<option value="next">Not started</option><option value="on">Under way</option></select></label></div><div id="cl"></div>`;
   const dates=e=>e.start?`${long(e.start)}${e.stop?` to ${long(e.stop)}`:""}`:"To be announced";
   const paint=()=>{const f=$("#cs").value,v=on.filter(e=>f===""||(f==="sa"?"sa".includes(e.tier||"-"):f==="on"?e.start&&e.start<=now:!e.start||e.start>now));
-    $("#cl").innerHTML=v.length?block("Coming up",`<table><tr><th class="t">Tournament</th><th class="t">Dates</th><th class="t">Level</th><th>Prize pool</th><th>Teams named</th></tr>${v.map(e=>`<tr><td class="t"><button data-c="${e.id}">${esc(e.name)}</button>${e.start&&e.start<=now?" (under way)":""}</td><td class="t"><span style="display:block;min-width:130px">${dates(e)}</span></td><td class="t">${TIER[e.tier]||"Not rated"}</td><td>${e.prize?esc(money(e.prize)):""}</td><td>${e.teams.length||"none yet"}</td></tr>`).join("")}</table>`):"<p>Nothing matches.</p>";
+    $("#cl").innerHTML=v.length?block("Coming up",`<table><tr><th class="t">Tournament</th><th class="t">Dates</th><th class="t">Level</th><th>Prize pool</th><th>Teams named</th><th class="t">Where</th></tr>${v.map(e=>`<tr><td class="t"><button data-c="${e.id}">${esc(e.name)}</button>${e.start&&e.start<=now?" (under way)":""}</td><td class="t"><span style="display:block;min-width:130px">${dates(e)}</span></td><td class="t">${TIER[e.tier]||"Not rated"}</td><td>${e.prize?esc(money(e.prize)):""}</td><td>${e.teams.length?e.teams.length+(e.slots?` of ${e.slots}`:""):e.slots?`0 of ${e.slots}`:"none yet"}</td><td class="t"><span style="white-space:normal">${esc(e.where||"")}</span></td></tr>`).join("")}</table>`):"<p>Nothing matches.</p>";
     $("#cl").querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>eventBox(on.find(e=>e.id===+b.dataset.c),dates))};
   $("#cs").onchange=paint;paint();
 }
 function eventBox(e,dates){
   const T=Object.fromEntries(D.teams.map((t,i)=>[t.id,{...t,rank:i+1}])),v=e.teams.map(t=>({...t,r:T[t.id]})).sort((a,b)=>(a.r?a.r.rank:1e9)-(b.r?b.r.rank:1e9)||a.name.localeCompare(b.name)),games=D.upcoming.filter(m=>m.event===e.name);
   const ids=v.map(t=>D.matchup.ids.indexOf(t.id)).filter(i=>i>=0);
-  show(e.name,`<p class="quiet">${dates(e)}. ${TIER[e.tier]||"Level not rated"}.${e.prize?` Prize pool ${esc(money(e.prize))}.`:""}</p>
+  show(e.name,`<p class="quiet">${dates(e)}. ${TIER[e.tier]||"Level not rated"}.${e.prize?` Prize pool ${esc(money(e.prize))}.`:""}${e.where?` ${esc(e.where)}.`:""}${e.slots?` ${e.slots} teams.`:""}</p>
+  ${e.note?`<p>${esc(e.note)}.</p>`:""}${/^https:/.test(e.source||"")?`<p class="quiet"><a href="${esc(e.source)}">Source</a></p>`:""}
   ${e.stages.length?`<h3>Stages</h3>${block("Stages",`<table>${e.stages.map(s=>`<tr><td class="t">${esc(s.name)}</td><td class="t">${dates(s)}</td></tr>`).join("")}</table>`)}`:""}
   <h3>Teams</h3>${v.length?`<p class="quiet">Strength is the average chance of winning a map against the best active teams.</p>${block("Teams",`<table><tr><th class="t">Team</th><th>Our rank</th><th>Strength</th></tr>${v.map(t=>`<tr><td class="t">${esc(t.name)}</td><td>${t.r?t.r.rank:"not rated"}</td><td>${t.r?pct(t.r.strength,1):""}</td></tr>`).join("")}</table>`)}`:"<p>No teams have been named yet.</p>"}
   ${ids.length>=4?`<p style="margin-top:14px"><button class="close" style="float:none" id="cg">Simulate with these teams</button></p>`:""}
