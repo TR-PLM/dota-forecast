@@ -153,7 +153,7 @@ class FakeApi:
             raise QuotaExhausted("limit")
         if "from teams" in q:
             return [{"team_id": 1, "name": "One", "tag": "1"}, {"team_id": 2, "name": "Two", "tag": "2"}]
-        if "picks_bans" in q or "leagueid in (" in q or "between" in q:
+        if ("picks_bans" in q and "string_agg" not in q) or "leagueid in (" in q or "between" in q:
             a, b = 0, 0
         else:
             a, b = (int(re.search(p, q)[1]) for p in (r"start_time>=(\d+)", r"start_time<(\d+)"))
@@ -167,6 +167,8 @@ class FakeApi:
         if "between" in q:                       # details for the events
             self.event_queries.append(q)
             return [{"match_id": 5001, "hero_id": 3, "team": 1}] if "picks_bans" in q else []
+        if "string_agg" in q:
+            return [{"match_id": m["match_id"], "draft": "b0:3,p1:7"} for m in got]
         if "teamfights" in q:
             return [{"match_id": m["match_id"], "s": 600, "e": 630, "dr": "1", "dd": "3", "g": "900", "nr": 5, "nd": 4, "b": 0} for m in got]
         if "radiant_gold_adv" in q:
@@ -209,7 +211,7 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     assert st.one("SELECT COUNT(*) FROM player_matches") == full * 10
     assert st.one("SELECT COUNT(*) FROM purchases") == full
     assert st.one("SELECT fights FROM fights LIMIT 1") == "[[600,630,1,3,900,5,4,0]]"
-    assert st.one("SELECT COUNT(*) FROM scenes") == full
+    assert st.one("SELECT COUNT(*) FROM scenes") == full == st.one("SELECT COUNT(*) FROM drafts")
     assert st.db.execute("SELECT events, kills_r FROM scenes").fetchone() == ('[[1200,"Rr"]]', "[0,0,3]")
     assert [r[0] for r in st.db.execute("SELECT item FROM items")] == ["blink"]
     monkeypatch.setattr(ingest.time, "time", lambda: END)
@@ -217,7 +219,7 @@ def test_ingest_splits_resumes_and_repeats_safely(tmp_path, cfg, monkeypatch):
     assert dict(st.db.execute("SELECT account_id, name FROM players WHERE account_id < 3")) == {1: "Known", 2: "steam2"}
     again = FakeApi(END)
     ingest.run(again, st, c, now=END, log=lambda *_: None)
-    assert st.one("SELECT COUNT(*) FROM matches WHERE leagueid=1") == full and again.windows <= 8
+    assert st.one("SELECT COUNT(*) FROM matches WHERE leagueid=1") == full and again.windows <= 9
 
 
 def test_streamer_leagues_are_left_out(league):
