@@ -111,7 +111,7 @@ def upsets(maps, prior, names, now, days=30, top=10, known=()):
 
 # ---- playing style ---------------------------------------------------------------
 
-TRAITS = [("fight", "Kills per minute"), ("length", "Map length"), ("smoke", "Smokes bought"), ("roshan", "Early Roshan"),
+TRAITS = [("fight", "Kills per minute"), ("length", "Match length"), ("smoke", "Smokes bought"), ("roshan", "Early Roshan"),
           ("tower", "Early first tower"), ("carry", "Gold on the richest player")]
 STYLES = {(1, 1): "Brawlers", (1, 0): "Skirmishers", (0, 1): "Map controllers", (0, 0): "Slow builders"}
 

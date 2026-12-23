@@ -22,7 +22,7 @@ def load(cfg):
 
 
 def show(r):
-    print(f"\n{r['maps']['coin']['n']} maps, {when(r['from'])} to {when(r['to'])}")
+    print(f"\n{r['maps']['coin']['n']} matches, {when(r['from'])} to {when(r['to'])}")
     for k, s in r["maps"].items():
         print(f"  {k:<9} log loss {s['log_loss']:.4f}   Brier {s['brier']:.4f}   accuracy {s['accuracy']:.1%}")
     g = r["gain_over_elo"]

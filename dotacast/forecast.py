@@ -20,7 +20,7 @@ class Forecaster:
         self.kind, self.min_maps = cfg["model"]["production"], cfg["model"]["min_maps"]
         train = usable(rows, cfg)
         if len(train) < 500:
-            raise SystemExit(f"Only {len(train)} usable training maps so far; at least 500 are needed.")
+            raise SystemExit(f"Only {len(train)} usable training matches so far; at least 500 are needed.")
         self.model, self.cols = fit(train, self.kind), COLS[self.kind]
         self.draft_model = fit(train, "draft") if len(train.dropna(subset=COLS["draft"])) >= 500 else None
         self.patch = maps.patch.iloc[-1]

@@ -210,7 +210,7 @@ def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items
         cols = [k for k in rows[0] if k not in drop]
         with path.open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, cols, extrasaction="ignore")
-            w.writeheader()
+            w.writerow({c: "matches" if c == "maps" else c for c in cols})      # the site's word for a single game
             w.writerows(rows)
 
 
@@ -277,7 +277,7 @@ def problems(data, maps, now):
     if now - data["data_through"] > 5 * DAY:
         out.append(f"newest match is {(now - data['data_through']) / DAY:.0f} days old")
     if len(recent) >= 300 and not .42 < recent.radiant_win.mean() < .62:
-        out.append(f"Radiant wins {recent.radiant_win.mean():.0%} of recent maps, which suggests bad data")
+        out.append(f"Radiant wins {recent.radiant_win.mean():.0%} of recent matches, which suggests bad data")
     if len(data["teams"]) < 10:
         out.append(f"only {len(data['teams'])} active teams")
     if not data["players"]:

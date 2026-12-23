@@ -109,15 +109,15 @@ def team_markers(pm):
         ahead, behind, w, l = g[g.lead10 > 0], g[g.lead10 < 0], g[g.won == 1], g[g.won == 0]
         rad, dire = g[g.radiant], g[~g.radiant]
         out[int(tid)] = [
-            ["Maps in this window", len(g), ""],
+            ["Matches in this window", len(g), ""],
             ["Won on Radiant", r(100 * rad.won.mean()), "%"], ["Won on Dire", r(100 * dire.won.mean()), "%"],
-            ["Kills per map", r(g.kills.mean(), 1), ""], ["Deaths per map", r(g.deaths.mean(), 1), ""],
+            ["Kills per match", r(g.kills.mean(), 1), ""], ["Deaths per match", r(g.deaths.mean(), 1), ""],
             ["Team KDA", r((g.kills.sum() + g.assists.sum()) / max(1, g.deaths.sum()), 2), ""],
             ["Gold lead at 10 min", r(g.lead10.mean()), ""],
             ["Won when ahead at 10 min", r(100 * ahead.won.mean()) if len(ahead) >= 5 else None, "%"],
             ["Won when behind at 10 min", r(100 * behind.won.mean()) if len(behind) >= 5 else None, "%"],
-            ["First blood", r(100 * g.first_blood.mean()), "%"], ["Roshans per map", r(g.roshans.mean(), 2), ""],
-            ["Observer wards per map", r(g.wards.mean(), 1), ""], ["Camps stacked per map", r(g.stacks.mean(), 1), ""],
+            ["First blood", r(100 * g.first_blood.mean()), "%"], ["Roshans per match", r(g.roshans.mean(), 2), ""],
+            ["Observer wards per match", r(g.wards.mean(), 1), ""], ["Camps stacked per match", r(g.stacks.mean(), 1), ""],
             ["Average win length", r(w.duration.mean() / 60, 1) if len(w) else None, " min"],
             ["Average loss length", r(l.duration.mean() / 60, 1) if len(l) else None, " min"]]
     return out

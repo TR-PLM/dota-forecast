@@ -229,10 +229,10 @@ def build(store, cfg, names, people, heroes, log=print):
 def records(m, pm, scenes, kills, names, people, heroes):
     vs = {r.match_id: f"{names.get(int(r.radiant_team_id), '?')} v {names.get(int(r.dire_team_id), '?')}" for r in m.itertuples()}
     t = m.set_index("match_id").duration
-    out = [["Longest map", "clock", int(t.max()), vs[t.idxmax()], int(t.idxmax())],
-           ["Shortest map", "clock", int(t.min()), vs[t.idxmin()], int(t.idxmin())]]
+    out = [["Longest match", "clock", int(t.max()), vs[t.idxmax()], int(t.idxmax())],
+           ["Shortest match", "clock", int(t.min()), vs[t.idxmin()], int(t.idxmin())]]
     if len(kills):
-        out.append(["Most kills in a map", "count", int(kills.max()), vs[kills.idxmax()], int(kills.idxmax())])
+        out.append(["Most kills in a match", "count", int(kills.max()), vs[kills.idxmax()], int(kills.idxmax())])
     for col, label in (("kills", "Most kills by a player"), ("gold_per_min", "Highest gold per minute")):
         k = pm[pm[col].notna() & (pm.account_id > 0)]
         if len(k):
