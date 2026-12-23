@@ -221,6 +221,7 @@ def build(store, cfg, names, people, heroes, log=print):
                                                           (int(ids.min()), int(ids.max()))) if i in set(ids)]
         d = describe(e, m, pm, sc, scenarios.load_fights(store, ids), bans,
                      names_then(cfg, names, b), people, heroes)
+        d["matches"] = m                                       # for the win-chance graphs; never published as is
         d["live"] = int(newest) - d["stop"] < 3 * DAY          # may still be under way
         out.append(d)
     return sorted(out, key=lambda d: -d["start"])

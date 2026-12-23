@@ -6,7 +6,7 @@ import json
 import numpy as np
 
 from . import __version__
-from .model import COLS, fit, predict_map, series, usable
+from .model import COLS, DAY_SPREAD, fit, predict_map, series, usable
 from .ratings import add_series
 from .signals import replay_all
 
@@ -27,7 +27,7 @@ class Forecaster:
         # Radiant's pre-match chance for every past map, the baseline for judging habits and scenarios
         self.prior = dict(zip(rows.match_id, self.model.predict_proba(rows[self.cols].to_numpy(float))[:, 1]))
         self.data_through = int((maps.start_time + maps.duration).max())
-        recipe = json.dumps([cfg["ratings"], cfg["model"], self.cols], sort_keys=True, default=str)
+        recipe = json.dumps([cfg["ratings"], cfg["model"], self.cols, DAY_SPREAD], sort_keys=True, default=str)
         self.version = f"{__version__}-{self.kind}-{hashlib.sha256(recipe.encode()).hexdigest()[:8]}"
 
     def ready(self, tid):
@@ -80,7 +80,7 @@ def issue(fc, fixtures, resolve, path, now):
                "p_map": round(p, 4), "p_a": round(pa, 4), "p_draw": round(draw, 4), "p_b": round(pb, 4),
                "data_through": fc.data_through, "model": fc.version}
         old = latest.get(fx["fixture_id"])
-        if old is None or any(old[k] != row[k] for k in ("p_map", "start", "team_a", "team_b", "best_of")):
+        if old is None or any(old[k] != row[k] for k in ("p_map", "p_draw", "start", "team_a", "team_b", "best_of")):
             fresh.append(row)
     if fresh:
         path.parent.mkdir(parents=True, exist_ok=True)

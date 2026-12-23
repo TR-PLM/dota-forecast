@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import details, drafts, events, habits, scenarios
+from . import details, drafts, events, habits, scenarios, swings
 from .backtest import calibration
 from .model import COLS
 
@@ -190,6 +190,31 @@ def calendar(coming, resolve, cfg, now):
             for e in coming if not skip.search(e["name"]) and (e["stop"] is None or e["stop"] > now - DAY / 2)]
 
 
+def swing_data(store, fc, maps, live, history, names, cfg, now):
+    """Win chance through every match: team tables, and one set of graphs for recent matches and for each tournament."""
+    played = {e["id"]: e.pop("matches") for e in history}
+    if not live or len(live["minutes"]) < 2:
+        return None, {}, {}
+    s = scenarios.load_scenes(store, maps, fc.prior)
+    chances = swings.curves(live, s)
+    league, teams = swings.team_table(s, chances, now, cfg["publish"]["player_window_days"])
+    label, sets, files = dict(zip(maps.match_id, maps.league.fillna(""))), [], {}
+
+    def add(key, name, year, scenes, chance, who):
+        if len(scenes):
+            files[key] = swings.replays(scenes, chance, scenarios.load_fights(store, scenes.match_id), who, label if key == "recent" else {})
+            sets.append({"id": key, "name": name, "year": year})
+    days = cfg["publish"]["replay_days"]
+    add("recent", f"Last {days} days", None, s[s.start_time > now - days * DAY], chances, names)
+    for e in history:
+        m = played[e["id"]]
+        # ratings do not reach back to older tournaments, so those start level
+        x = scenarios.load_scenes(store, m, {i: fc.prior.get(i, .5) for i in m.match_id})
+        if len(x):
+            add(str(e["id"]), e["name"], time.gmtime(e["stop"]).tm_year, x, swings.curves(live, x), events.names_then(cfg, names, e["stop"]))
+    return {"league": league, "sets": sets, "rated_from": int(maps.start_time.min()), "carry": swings.persistence(s, chances)}, teams, files
+
+
 def track_record(graded):
     if not graded:
         return {"n": 0, "rows": [], "calibration": []}
@@ -205,7 +230,7 @@ def track_record(graded):
             "rows": sorted(graded, key=lambda g: -g["began"])[:300]}
 
 
-def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items", "playbook", "draft", "habits", "form", "ids")):
+def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items", "playbook", "draft", "habits", "form", "ids", "swing")):
     if rows:
         cols = [k for k in rows[0] if k not in drop]
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -233,11 +258,15 @@ def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, i
     extra["swap"] = scenarios.swap_data(fc, ids) if len(ids) > 1 else None
     for t in teams:
         t["playbook"], t["draft"], t["habits"] = books.get(t["id"]), draft_books.get(t["id"]), per_team.get(t["id"])
+    history = events.build(store, cfg, names, people, heroes)
+    swing, per_swing, replays = swing_data(store, fc, maps, extra["live"], history, names, cfg, now)
+    for t in teams:
+        t["swing"] = per_swing.get(t["id"])
     report = cfg["root"] / "reports" / "backtest.json"
     data = {"title": c["title"], "demo": bool(store.meta("demo")), "generated": now, "data_through": fc.data_through,
             "model": fc.version, "maps_rated": len(maps), "teams": teams,
             "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
-            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "drafting": drafting, "habits": other, "heroes": hero_tables(store, maps, cfg, now),
+            "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "drafting": drafting, "habits": other, "swings": swing, "heroes": hero_tables(store, maps, cfg, now),
             "upcoming": upcoming, "skipped": skipped, "calendar": calendar(coming, resolve, cfg, now), "track": track_record(graded),
             "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
             "backtest": json.loads(report.read_text()) if report.exists() else None}
@@ -247,15 +276,17 @@ def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, i
         shutil.rmtree(out)
     out.mkdir(parents=True)
     page = (Path(__file__).parent / "site.html").read_text(encoding="utf-8")
-    history = events.build(store, cfg, names, people, heroes)
     if inline:
-        data["events"] = history
+        data["events"], data["replays"] = history, replays
     text = json.dumps(data, separators=(",", ":"), default=int)
     if inline:
         page = page.replace('id="data">null<', 'id="data">' + text.replace("<", "\\u003c") + "<")
     else:
         (out / "data.json").write_text(text, encoding="utf-8")
         (out / "events.json").write_text(json.dumps(history, separators=(",", ":"), default=int), encoding="utf-8")
+        (out / "replays").mkdir()
+        for key, v in replays.items():
+            (out / "replays" / f"{key}.json").write_text(json.dumps(v, separators=(",", ":"), default=int), encoding="utf-8")
         write_csv(out / "tournament_heroes.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **h} for e in history for h in e["heroes"]])
         write_csv(out / "tournament_players.csv", [{"year": time.gmtime(e["stop"]).tm_year, "event": e["name"], **p} for e in history for p in e["players"]])
         if drafting:

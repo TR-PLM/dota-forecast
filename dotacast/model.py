@@ -41,10 +41,31 @@ def predict_map(model, rows, kind="logistic"):
     return out
 
 
+# How far a team's true level on the day strays from its forecast, in log-odds. Fitted on best-of-1/3/5 series from
+# before the backtest year. It fixed best-of-two draws (45% forecast, 33% seen) but did not improve best-of-3 odds,
+# nor the odds of the next map after a result, so it is used for best-of-two only.
+DAY_SPREAD = 0.6
+_X = np.linspace(-4, 4, 41)
+_W = np.exp(-_X ** 2 / 2) / np.exp(-_X ** 2 / 2).sum()
+
+
+def both(p):
+    """P(A wins both maps) when the day's level is shared by the two maps and each alone is won with chance p."""
+    p = min(1 - 1e-6, max(1e-6, p))
+    c = target = np.log(p / (1 - p))
+    for _ in range(12):                             # centre the spread so that one map still comes out at p
+        q = 1 / (1 + np.exp(-(c + DAY_SPREAD * _X)))
+        m = float(q @ _W)
+        c += target - np.log(m / (1 - m))
+    q = 1 / (1 + np.exp(-(c + DAY_SPREAD * _X)))
+    return float(q ** 2 @ _W)
+
+
 def series(p, best_of):
-    """(A wins, draw, B wins), treating maps as independent at probability p."""
+    """(A wins, draw, B wins). Longer series treat maps as independent at probability p."""
     if best_of == 2:
-        return p * p, 2 * p * (1 - p), (1 - p) ** 2
+        a, b = both(p), both(1 - p)
+        return a, 1 - a - b, b
     need = best_of // 2 + 1
     a = sum(comb(need - 1 + k, k) * p ** need * (1 - p) ** k for k in range(need))
     return a, 0.0, 1 - a
