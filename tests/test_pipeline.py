@@ -313,7 +313,7 @@ def test_event_statistics(league, cfg):
                         [[[1, 0], [2, 1]]] * len(m), names, {}, {})
     assert sum(h["picks"] for h in d["heroes"]) == 600 and sum(t["won"] for t in d["teams"]) == 60
     assert d["champion"] and d["champion"] != d["second"]
-    longest = next(r for r in d["records"] if r[0] == "Longest map")
+    longest = next(r for r in d["records"] if r[0] == "Longest match")
     assert longest[2] == m.duration.max()
     st.db.execute("DELETE FROM bans")
 
