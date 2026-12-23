@@ -398,6 +398,22 @@ def test_pandascore_parsing():
     assert [(f["fixture_id"], f["a"], f["b"], f["best_of"], f["event"]) for f in got] == [("ps-7", "A", "B", 3, "DreamLeague Season 30")]
 
 
+def test_announced_tournaments(cfg):
+    serie, league = {"id": 5, "full_name": "Season 31 2027", "begin_at": "2027-01-10T10:00:00Z", "end_at": None}, {"name": "DreamLeague"}
+    groups = {"id": 1, "name": "Group Stage", "tier": "a", "begin_at": "2027-01-10T10:00:00Z", "end_at": "2027-01-14T10:00:00Z", "prizepool": None}
+    finals = {"id": 2, "name": "Playoffs", "tier": "s", "begin_at": "2027-01-15T10:00:00Z", "end_at": "2027-01-20T10:00:00Z", "prizepool": "1000000 United States Dollar"}
+    full = [{**t, "serie": serie, "league": league, "teams": [{"name": n} for n in names]} for t, names in ((groups, "AB"), (finals, "BC"))]
+    undated = {"id": 6, "full_name": "2027", "league": {"name": "The International"}, "begin_at": None, "end_at": None, "tournaments": []}
+    got = fixtures.tournaments("t", Http(Reply(200, []), Reply(200, []), Reply(200, [{**serie, "league": league, "tournaments": [groups]}, undated]), Reply(200, full)))
+    e = got[0]
+    assert (e["name"], e["tier"], e["prize"], e["teams"]) == ("DreamLeague Season 31 2027", "s", "1000000 United States Dollar", ["A", "B", "C"])
+    assert [s["name"] for s in e["stages"]] == ["Group Stage", "Playoffs"] and e["stop"] == e["stages"][1]["stop"]
+    assert got[1]["name"] == "The International 2027" and got[1]["start"] is None
+    shown = publish.calendar([*got, {**e, "name": "Streamers League"}], {"A": 1}.get, cfg, e["start"])
+    assert [x["name"] for x in shown] == [e["name"], "The International 2027"] and [t["id"] for t in shown[0]["teams"]] == [1, None, None]
+    assert publish.calendar(None, None, cfg, 0) is None
+
+
 def test_log_is_append_only_and_late_forecasts_never_count(league, cfg, tmp_path):
     st, maps, lineups, _, seen = league
     now = int(maps.start_time.max()) - 5 * DAY
