@@ -64,6 +64,7 @@ Features are fixed before a series starts, and a result counts only once its map
 - **Match length** is known only afterwards. Those tables describe habits and are not forecasts.
 - **Teamfights** follow OpenDota's definition: at least three deaths close together. The side with fewer deaths wins; equal deaths go to the gold swing.
 - **The live draft tool** guesses who plays each hero from past maps, right about three times in four. It knows results, experience and pairings, not lanes or roles. Empty slots count as a typical pick for that player.
+- **Announced tournaments** come from PandaScore twice a day. Dates, prize pools and teams are as complete as the feed. A team shows a rating only when its name matches one with recent maps; add others to `data/aliases.csv`.
 - **The simulator** runs in the browser on current ratings: neutral sides, best of three, best-of-five final, no change of form during the event. Brackets with other rules will differ.
 - **Styles** compare the strongest teams with each other. The labels describe kills and objective timing, not quality.
 - **Tournament history** never feeds the ratings, which only use the last `history_days`. OpenDota keeps only a team's latest name, so `data/team_names.csv` restores the names old teams played under. Replays before mid-2016 have no fight or objective timings.
