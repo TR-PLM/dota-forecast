@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import math
 
 import numpy as np
 
@@ -9,6 +10,10 @@ from . import __version__
 from .model import COLS, DAY_SPREAD, fit, predict_map, series, usable
 from .ratings import add_series
 from .signals import replay_all
+
+# What each input of the forecast is about, for explaining it. Every input of the model in use belongs to one group.
+REASONS = {"ratings": ["d_team", "d_lineup", "d_lineup_new"], "form": ["d_form"], "h2h": ["d_h2h"], "together": ["d_exp", "d_together"],
+           "lanes": ["s_lead10", "s_lead20"], "heroes": ["s_pool"], "late": ["s_close"]}
 
 LOG_COLS = ["issued_at", "fixture_id", "start", "event", "best_of", "team_a", "team_b", "name_a", "name_b",
         "p_map", "p_a", "p_draw", "p_b", "data_through", "model"]
@@ -18,7 +23,7 @@ class Forecaster:
     def __init__(self, maps, lineups, cfg, seen):
         self.ratings, self.signals, rows = replay_all(maps, lineups, cfg["ratings"], seen)
         self.kind, self.min_maps = cfg["model"]["production"], cfg["model"]["min_maps"]
-        train = usable(rows, cfg)
+        self.rows, train = rows, usable(rows, cfg)
         if len(train) < 500:
             raise SystemExit(f"Only {len(train)} usable training matches so far; at least 500 are needed.")
         self.model, self.cols = fit(train, self.kind), COLS[self.kind]
@@ -36,6 +41,30 @@ class Forecaster:
 
     def map_p(self, a, b):
         return float(predict_map(self.model, self.inputs([(a, b)], self.cols))[0])
+
+    def reasons(self, a, b):
+        """How far each kind of evidence moves A's chance in one map from 50%, in points. They add up to the forecast.
+
+        The order in which evidence is added would change each share, so every order is averaged (Shapley values).
+        """
+        if self.kind == "boosting":
+            return None
+        z = self.inputs([(a, b)], self.cols)[0] / self.model[0].scale_ * self.model[1].coef_[0]
+        side = float(self.model[1].intercept_[0])
+        part = [sum(float(v) for c, v in zip(self.cols, z) if c in cols) for cols in REASONS.values()]
+        n = len(part)
+
+        def chance(chosen):
+            t = sum(part[i] for i in range(n) if chosen >> i & 1)
+            return (1 / (1 + math.exp(-t - side)) + 1 / (1 + math.exp(-t + side))) / 2
+        p = [chance(k) for k in range(1 << n)]
+        out = {}
+        for i, name in enumerate(REASONS):
+            out[name] = sum(math.factorial(c := (k.bit_count())) * math.factorial(n - c - 1) / math.factorial(n) * (p[k | 1 << i] - p[k])
+                            for k in range(1 << n) if not k >> i & 1)
+        r = self.ratings
+        return {"points": {k: round(100 * v, 1) for k, v in out.items()}, "team": [round(r.teams[t].elo) for t in (a, b)],
+                "players": [round(r.lineup_elo(r.teams[t].lineup)) for t in (a, b)]}
 
     def inputs(self, pairs, cols):
         out = []

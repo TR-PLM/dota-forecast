@@ -20,7 +20,7 @@ p{max-width:68ch;margin:0 0 12px}.quiet{color:var(--ink2)}
 header.wrap{padding-top:28px}
 nav{display:flex;gap:4px;overflow-x:auto;margin-top:18px;border-bottom:1px solid var(--line)}
 button,select,input{font:inherit;color:inherit}
-nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px;cursor:pointer;white-space:nowrap;color:var(--ink2)}
+nav button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 11px;cursor:pointer;white-space:nowrap;color:var(--ink2)}
 nav button[aria-selected=true]{color:var(--ink);border-color:var(--fav);font-weight:600}
 :focus-visible{outline:3px solid var(--fav);outline-offset:2px}
 main.wrap{padding-top:26px;padding-bottom:60px}section[hidden]{display:none}
@@ -54,6 +54,9 @@ dialog::backdrop{background:rgba(8,20,17,.6)}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--ink2);font-size:13px;font-family:inherit}
 @media (max-width:560px){svg text{font-size:20px}th,td{padding:8px 7px!important}th,.t{white-space:normal!important}dialog{padding:16px!important}dialog td{white-space:normal!important}}
 #wc text,.fig text{font-size:13px}[data-view=chart] .as-table,[data-view=table] .as-chart{display:none!important}
+.why{margin-top:8px}.why summary{cursor:pointer;font-weight:600;font-size:.94rem}.why p{margin:8px 0}.lean{display:grid;grid-template-columns:230px minmax(60px,1fr) 200px;gap:12px;align-items:center;font-size:.94rem;padding:3px 0}.lean i{position:relative;height:12px;background:linear-gradient(var(--ink2),var(--ink2)) center/1px 100% no-repeat}.lean b{position:absolute;top:1px;bottom:1px;background:var(--fav)}
+@media (max-width:700px){.lean{grid-template-columns:1fr auto;gap:0 10px;padding:6px 0}.lean i{grid-row:2;grid-column:1/3}}
+.piece{max-width:68ch}.piece h3{margin-top:28px}.piece p{font-size:1.06rem;line-height:1.6}.story{font-size:1.06rem;line-height:1.6}
 .view{display:inline-flex;border:1px solid var(--ink2);margin:0 0 12px}.view button{background:var(--surface);border:0;padding:7px 16px;cursor:pointer;color:var(--ink2)}.view button[aria-pressed=true]{background:var(--fav);color:var(--fav-ink);font-weight:600}
 .minis{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,45%),1fr));gap:10px}.mini{background:var(--surface);border:0;padding:12px 14px;text-align:left;cursor:pointer;min-width:0}.mini b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mini span{color:var(--ink2);font-size:.94rem}
 .heat td{border:2px solid var(--surface);text-align:center}.heat th{text-align:center}.heat th:not(.t){width:20%}.heat .t{text-align:left}
@@ -102,11 +105,22 @@ function river(a,draw,b,label){
   return `<div class="river" role="img" aria-label="${esc(label)}"><i style="clip-path:${shape}"></i>
   <span class="l ${fav?"on":""}">${chance(a)}</span><span class="r ${fav?"":"on"}">${chance(b)}</span></div>`;
 }
+const WHY={ratings:"Team and player ratings",form:"Recent form",h2h:"Past meetings",together:"Experience and time together",lanes:"Gold lead at 10 and 20 minutes",heroes:"Size of hero pools",late:"Luck in late wins"};
+// what moved a single match away from 50%: each row leans toward the team it helps
+function whyBlock(m){
+  if(!m.why)return"";
+  const all=Object.entries(m.why.points),big=all.filter(p=>Math.abs(p[1])>=.5).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])),rest=all.filter(p=>Math.abs(p[1])<.5).reduce((s,p)=>s+p[1],0),rows=big.map(([k,v])=>[WHY[k],v]);
+  if(all.length>big.length)rows.push(["Everything else",Math.round(rest*10)/10]);
+  const top=Math.max(10,...rows.map(r=>Math.abs(r[1]))),late=big.find(p=>p[0]==="late"),who=v=>v>0?m.name_a:m.name_b;
+  return`<details class="why"><summary>Why ${chance(m.p_map)} for a single match</summary><p class="quiet">Every match starts at 50%. Each line shows how many points it moved the chance, and toward which team.</p>
+  ${rows.map(([n,v])=>`<div class="lean"><span>${n}</span><i aria-hidden="true"><b style="${v>0?"right":"left"}:50%;width:${50*Math.abs(v)/top}%"></b></i><span>${Math.abs(v)<.05?"level":`${Math.abs(v).toFixed(1)} to ${esc(who(v))}`}</span></div>`).join("")}
+  <p class="quiet">Team rating ${m.why.team.map(v=>v.toLocaleString("en-GB")).join(" v ")}. Average player rating ${m.why.players.map(v=>v.toLocaleString("en-GB")).join(" v ")}.${late?` ${esc(who(-late[1]))} have won more than their positions at 20 minutes deserved, by comparison. Most of that is luck, so the forecast marks them down. <a href="#articles/closing">Read why</a>`:""}</p></details>`;
+}
 function matchCard(m){
   return `<article class="match"><div class="sides"><span class="name">${esc(m.name_a)}</span><span class="name">${esc(m.name_b)}</span></div>
   ${river(m.p_a,m.p_draw,m.p_b,`${m.name_a} ${chance(m.p_a)}, ${m.name_b} ${chance(m.p_b)}`)}
   <div class="meta"><span>${clock(m.start)}</span><span>Best of ${m.best_of}</span><span>${esc(m.event)}</span>
-  ${m.p_draw?`<span>1-1 draw ${chance(m.p_draw)}</span>`:""}<span>Single match ${chance(m.p_map)} for ${esc(m.name_a)}</span></div></article>`;
+  ${m.p_draw?`<span>1-1 draw ${chance(m.p_draw)}</span>`:""}<span>Single match ${chance(m.p_map)} for ${esc(m.name_a)}</span></div>${whyBlock(m)}</article>`;
 }
 function forecasts(el){
   let h=`<h2>Upcoming series</h2><p class="quiet">Chance of winning the series. Times are in your time zone.</p>`,d="";
@@ -471,12 +485,40 @@ function moment(m,w){
   return w.map(x=>x[0]==="end"?"The finish":x[0]==="f"?`${x[1]>1?`${x[1]} teamfights`:"Teamfight"}, ${x[2]===x[3]?`${x[2]} kills each`:`${Math.max(x[2],x[3])} kills to ${Math.min(x[2],x[3])} for ${esc(x[2]>x[3]?m.a:m.b)}`}`
     :`${esc(x[0]==="r"?m.a:m.b)} took ${x[1].map(([k,n])=>k==="Roshan"||k==="barracks"?k:many(n,k)).join(", ")}`).join(". ");
 }
+// Two to four sentences on how a match went, from the same win chance as the graph. p is Radiant's chance at each minute.
+function story(m){
+  const W=m.won?m.a:m.b,L=m.won?m.b:m.a,q=(m.won?m.p:m.p.map(v=>100-v)).slice(0,-1),n=q.length-1,say=v=>v<1?"under 1%":v>99?"over 99%":v+"%",out=[];
+  if(n<5)return"";
+  // moments from the winner's side: [from, to, change, what the winner did, what the loser did]
+  const mine=m.won?"r":"d",acts=(w,win)=>w.flatMap(x=>x[0]==="f"?((x[2]>x[3])===(m.won===1)&&x[2]!==x[3])===win&&x[2]!==x[3]?[`won ${x[1]>1?`${x[1]} teamfights`:"a teamfight"} ${Math.max(x[2],x[3])}\u2013${Math.min(x[2],x[3])} on kills`]:[]
+    :x[0]===(win?mine:mine==="r"?"d":"r")?[`took ${x[1].map(([k,c])=>k==="Roshan"||k==="barracks"?k:many(c,k)).join(", ").replace(/, ([^,]*)$/," and $1")}`]:[]);
+  const big=m.big.filter(b=>b[3][0][0]!=="end"&&b[1]<=n).map(b=>[b[0],b[1],q[b[1]]-q[b[0]],acts(b[3],true).join(" and "),acts(b[3],false).join(" and ")]);
+  const low=q.reduce((b,v,i)=>v<q[b]?i:b,0),high=q.reduce((b,v,i)=>v>q[b]?i:b,0);
+  let lead=0,turns=0;for(const v of q){const s=v>=60?1:v<=40?-1:0;if(s&&s!==lead){if(lead)turns++;lead=s}}
+  let safe=n;while(safe>0&&q[safe-1]>=80)safe--;                        // from here on the winner never dropped below 80%
+  const over=q[n]>=80,at=i=>i===0?"before the match began":`at minute ${i}`,when=b=>b[1]-b[0]===1?`in minute ${b[1]}`:`between minutes ${b[0]} and ${b[1]}`;
+  const start=q[0]>=60?`${W} began as favourites at ${say(q[0])}`:q[0]<=40?`${W} began as outsiders at ${say(q[0])}`:"";
+  if(q[low]<20)out.push(`${start?start+" and":W} had to come back from ${say(q[low])} ${at(low)}${turns>=3?`, in a match where the lead changed hands ${turns} times`:""}.`);
+  else if(turns>=3)out.push(`${start?start+", but the":"The"} lead changed hands ${turns} times.`);
+  else if(q[low]>=45||(low<=10&&q[low]>=35))out.push(`${start?start+" and were":W+" were"} never seriously behind${low>10||q[low]>=45?`: their chance did not drop below ${say(q[low])}`:""}.`);
+  else if(low===0)out.push(`${start} and improved from there.`);
+  else out.push(`${start?start+", but":W} fell as low as ${say(q[low])} ${at(low)} before taking over.`);
+  const down=big.filter(b=>b[2]<=-12&&b[4]).sort((a,b)=>a[2]-b[2])[0],up=big.filter(b=>b[2]>=8&&b[3]).sort((a,b)=>b[2]-a[2])[0];
+  const best=up&&up[2]>=Math.max(...big.map(b=>b[2])),worst=down&&down[2]<=Math.min(...big.map(b=>b[2]));
+  const D1=down&&`${L} ${up&&up[0]<down[1]?"hit back":worst?"had their best spell":"had a strong spell"} ${when(down)}, when they ${down[4]} and ${W}\u2019s chance went from ${say(q[down[0]])} to ${say(q[down[1]])}.`;
+  const U1=up&&`${best?"The biggest":"A big"} swing toward ${W} came ${when(up)}: they ${up[3]}, and their chance rose from ${say(q[up[0]])} to ${say(q[up[1]])}.`;
+  out.push(...(down&&up?(up[0]>=down[1]?[D1,U1]:[U1,D1]):[U1||D1]).filter(Boolean));
+  if(!over)out.push(`It stayed open to the end: a minute from the finish the graph still gave ${W} only ${say(q[n])}.`);
+  else out.push(safe>=n-2?`${W} only pulled clear in the last few minutes.`:safe===0?`${W} were above 80% throughout.`:`${W} stayed above 80% from minute ${safe}.`);
+  return out.map(esc).join(" ").replaceAll("&#39;","\u2019");
+}
 function replayBox(m){
   const W=innerWidth<600?380:700,H=270,L=46,R=16,T=26,B=52,end=m.len/60,pt=m.p.map((v,i)=>[i===m.p.length-1?end:i,v]),x=t=>L+(W-L-R)*t/end,y=v=>T+(H-T-B)*(1-v/100),step=end>50||W<400?10:5;
   let g="";for(const v of[0,25,50,75,100])g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v===50?"var(--ink2)":"var(--line)"}"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v===50?50:Math.max(v,100-v)}%</text>`;
   for(let t=0;t<=end-step/3;t+=step)g+=`<text x="${x(t)}" y="${H-B+18}" text-anchor="middle">${t}</text>`;
   const big=m.big.slice().sort((a,b)=>a[0]-b[0]),at=big.map(b=>pt[b[1]]);
   show(m.name,`<p class="quiet">${long(m.t)}${m.e?`, ${esc(m.e)}`:""}. ${esc(m.won?m.a:m.b)} won in ${time(m.len)}${m.low<20?`, after falling to ${m.low<1?"under 1%":`a ${m.low}% chance`}`:""}.</p>
+  <p class="story">${story(m)}</p>
   <h3>Win chance</h3><svg viewBox="0 0 ${W} ${H}" id="wc" role="img" aria-label="Win chance by minute. The largest changes are listed in the table below.">${g}
   <text x="${L}" y="${T-10}" style="fill:var(--ink);font-weight:600">${esc(m.a)} ahead</text><text x="${L}" y="${H-B+38}" style="fill:var(--ink);font-weight:600">${esc(m.b)} ahead</text><text x="${W-R}" y="${H-B+38}" text-anchor="end">Minutes</text>
   <polyline points="${pt.map(p=>x(p[0]).toFixed(1)+","+y(p[1]).toFixed(1)).join(" ")}" fill="none" stroke="var(--fav)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
@@ -649,16 +691,41 @@ function track(el){
     ${liveTest()}${b.calibration.length?`<h3>When it says 70%, does that happen 70% of the time?</h3><p class="quiet">Series favourites in the backtest. Bars show the likely range given the sample.</p><div class="match">${calib(b.calibration)}</div>`:""}`}
   el.innerHTML=h;
 }
+let openArticle=()=>{};
+function articlesTab(el){
+  if(!D.articles.length){el.innerHTML="<h2>Articles</h2><p>No articles have been published yet.</p>";openArticle=()=>{};return}
+  const list=()=>{el.innerHTML=`<h2>Articles</h2><p class="quiet">Questions about professional Dota 2, tested on this site\u2019s own data. The code and numbers behind each one are public.</p>${D.articles.map(a=>`<article class="match"><h3 style="margin-top:0"><a href="#articles/${a.id}">${esc(a.title)}</a></h3><p style="margin:0">${esc(a.summary)}</p></article>`).join("")}`};
+  openArticle=id=>{const a=D.articles.find(x=>x.id===id);if(!a)return list();
+    el.innerHTML=`<div class="piece"><p><a href="#articles">All articles</a></p><h2>${esc(a.title)}</h2><p class="quiet">${esc(a.summary)}</p>${a.body.map(p=>p==="[chart]"?`<div class="fig">${a.chart.kind==="bell"?bell(a.chart):spells(a.chart)}</div>`:p.startsWith("## ")?`<h3>${esc(p.slice(3))}</h3>`:`<p>${esc(p)}</p>`).join("")}
+    <p class="quiet">Data to ${esc(a.made)}. <a href="https://github.com/TR-PLM/dota-forecast/blob/main/dotacast/research.py">See the code</a> or <a href="https://github.com/TR-PLM/dota-forecast/blob/main/reports/research.json">the numbers</a>.</p></div>`};
+  list();
+}
+// how lopsided each pair of teams was, against the shape luck alone would give
+function bell(c){
+  const small=innerWidth<600,W=small?380:640,H=300,L=34,R=12,T=26,B=50,lo=c.from,hi=lo+c.width*c.counts.length,luck=z=>c.n*c.width*Math.exp(-z*z/2)/Math.sqrt(2*Math.PI),top=Math.ceil(Math.max(...c.counts,luck(0))/20)*20,X=z=>L+(W-L-R)*(z-lo)/(hi-lo),Y=v=>H-B-(H-T-B)*v/top;
+  let s="";for(let v=0;v<=top;v+=20)s+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  s+=c.counts.map((v,i)=>`<rect x="${X(lo+i*c.width)+1}" y="${Y(v)}" width="${X(lo+c.width)-X(lo)-2}" height="${Y(0)-Y(v)}" fill="var(--fav)" opacity=".55"><title>${v} pairs</title></rect>`).join("");
+  s+=[-1.96,1.96].map(z=>`<line x1="${X(z)}" x2="${X(z)}" y1="${T}" y2="${Y(0)}" stroke="var(--ink2)" stroke-dasharray="6 4"/>`).join("")+`<polyline points="${Array.from({length:66},(_,i)=>lo+i*(hi-lo)/65).map(z=>X(z).toFixed(1)+","+Y(luck(z)).toFixed(1)).join(" ")}" fill="none" stroke="var(--ink)" stroke-width="2.5"/>`;
+  return`<div class="key"><span><svg viewBox="0 0 14 14"><rect y="1" width="14" height="12" fill="var(--fav)" opacity=".55"/></svg>Real pairs of teams</span><span><svg viewBox="0 0 14 14"><path d="M0 7h14" stroke="var(--ink)" stroke-width="2.5"/></svg>What luck alone would give</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pairs of teams by how lopsided their record was. The bars follow the curve that luck alone would give.">${s}<text x="${X(0)}" y="${H-B+18}" text-anchor="middle">As forecast</text><text x="${L}" y="${H-B+18}">Won less</text><text x="${W-R}" y="${H-B+18}" text-anchor="end">Won more</text><text x="0" y="13">Pairs</text><text x="${X(0)}" y="${H-8}" text-anchor="middle">Dashed lines: the usual margin of error</text></svg>`;
+}
+// each team's closing record in one spell against its next
+function spells(c){
+  const small=innerWidth<600,W=small?380:640,H=small?380:430,L=44,R=12,T=26,B=46,m=26,X=v=>L+(W-L-R)*(v+m)/(2*m),Y=v=>H-B-(H-T-B)*(v+m)/(2*m),pts=v=>(v>0?"+":v<0?"\u2212":"")+Math.abs(v),f=x=>c.mid[1]+c.slope*(x-c.mid[0]);
+  let s="";for(const v of[-20,-10,0,10,20])s+=`<line x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${H-B}" stroke="${v?"var(--line)":"var(--ink2)"}"/><line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v?"var(--line)":"var(--ink2)"}"/><text x="${X(v)}" y="${H-B+17}" text-anchor="middle">${pts(v)}</text><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${pts(v)}</text>`;
+  return`<div class="key"><span><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.5" fill="var(--fav)" opacity=".5"/></svg>One team, one spell and the next</span><span><svg viewBox="0 0 14 14"><path d="M0 7h14" stroke="var(--ink)" stroke-width="2.5"/></svg>Average trend</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Closing record in one spell against the next. The dots are widely scattered and the trend rises only slightly.">${s}${c.points.map(p=>`<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="var(--fav)" opacity=".5"/>`).join("")}<line x1="${X(-22)}" x2="${X(22)}" y1="${Y(f(-22))}" y2="${Y(f(22))}" stroke="var(--ink)" stroke-width="2.5"/><text x="0" y="13">Points above expected, next spell</text><text x="${W-R}" y="${H-6}" text-anchor="end">Points above expected, this spell</text></svg>`;
+}
 function liveTest(){
   const t=D.scenarios.live&&D.scenarios.live.tested;if(!t||!t.length)return"";
   return`<h3>In-game odds</h3><p class="quiet">Tested on the latest 150 days, trained only on earlier matches. Log loss, lower is better.</p>${block("In-game test",`<table><tr><th class="t">Minute</th><th>Matches</th><th>Gold lead only</th><th>Full state</th><th>Leader called right</th></tr>${t.map(x=>`<tr><td class="t">${x.minute}</td><td>${x.n}</td><td>${x.lead_only.log_loss.toFixed(3)}</td><td>${x.state.log_loss.toFixed(3)}</td><td>${pct(x.state.accuracy)}</td></tr>`).join("")}</table>`)}`;
 }
-const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["drafts","Draft",draftTab],["simulator","Simulator",simulator],["teams","Teams",teams],["players","Players",players],["heroes","Heroes and builds",heroes],["events","Tournaments",tournaments],["matches","Matches",matchesTab],["record","Track record",track]];
+const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["drafts","Draft",draftTab],["simulator","Simulator",simulator],["teams","Teams",teams],["players","Players",players],["heroes","Heroes",heroes],["events","Tournaments",tournaments],["matches","Matches",matchesTab],["articles","Articles",articlesTab],["record","Track record",track]];
 function go(id,push){
+  const[tab,part]=id.split("/");id=tab;
   if(!TABS.some(t=>t[0]===id))id="forecasts";
-  for(const[t]of TABS){$("#"+t).hidden=t!==id;const b=$("#tab-"+t);b.setAttribute("aria-selected",t===id);b.tabIndex=t===id?0:-1}
+  for(const[t]of TABS){$("#"+t).hidden=t!==id;const b=$("#tab-"+t);b.setAttribute("aria-selected",t===id);b.tabIndex=t===id?0:-1;if(t===id){const n=$("#nav"),r=b.offsetLeft-n.offsetLeft;if(r<n.scrollLeft||r+b.offsetWidth>n.scrollLeft+n.clientWidth)n.scrollLeft=r-40}}
   if(id==="events"&&!EV)tournaments($("#events"));
   if(id==="matches"&&!$("#matches").innerHTML)matchesTab($("#matches"));
+  if(id==="articles")openArticle(part);
   if(push)try{history.replaceState(null,"","#"+id)}catch{}
 }
 async function start(){
@@ -672,6 +739,7 @@ async function start(){
   $("#nav").onkeydown=e=>{const i=TABS.findIndex(t=>$("#tab-"+t[0]).tabIndex===0),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const t=TABS[(i+d+TABS.length)%TABS.length][0];go(t,true);$("#tab-"+t).focus()}};
   $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="tournament_heroes.csv">tournament heroes</a>, <a href="tournament_players.csv">tournament players</a>, <a href="draft_priority.csv">hero priority</a>, <a href="forecasts.csv">every forecast</a>.`;
   go(location.hash.slice(1));
+  addEventListener("hashchange",()=>{go(location.hash.slice(1));scrollTo(0,0)});
 }
 start();
 </script>

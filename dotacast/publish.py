@@ -215,6 +215,29 @@ def swing_data(store, fc, maps, live, history, names, cfg, now):
     return {"league": league, "sets": sets, "rated_from": int(maps.start_time.min()), "carry": swings.persistence(s, chances)}, teams, files
 
 
+def articles(cfg):
+    """data/articles/*.md with every {number} filled in from reports/research.json, in the order the studies ran."""
+    source = cfg["root"] / "reports" / "research.json"
+    if not source.exists():
+        return []
+    study, out = json.loads(source.read_text(encoding="utf-8")), []
+    for path in sorted((cfg["home"] / "data" / "articles").glob("*.md")):
+        head, body = path.read_text(encoding="utf-8").split("\n\n", 1)
+        head = dict(line.split(": ", 1) for line in head.splitlines())
+        facts = study[head["study"]]
+        out.append({"order": list(study).index(head["study"]), "id": path.stem, "title": head["title"], "summary": head["summary"].format_map(facts), "made": study["made"],
+                    "body": [p.replace("\n", " ") for p in body.strip().format_map(facts).split("\n\n")], "chart": facts["chart"]})
+    return sorted(out, key=lambda a: a["order"])
+
+
+def reasons(fc, r):
+    """Why a published forecast came out as it did. None if the team data has moved on since it was issued."""
+    if not (fc.ready(r["team_a"]) and fc.ready(r["team_b"])):
+        return None
+    why = fc.reasons(r["team_a"], r["team_b"])
+    return why if why and abs(50 + sum(why["points"].values()) - 100 * r["p_map"]) < .6 else None
+
+
 def track_record(graded):
     if not graded:
         return {"n": 0, "rows": [], "calibration": []}
@@ -267,7 +290,7 @@ def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, i
             "model": fc.version, "maps_rated": len(maps), "teams": teams,
             "players": [p for p in everyone if p["maps"] >= c["player_min_maps"]], "player_days": c["player_window_days"],
             "marker_names": [[m[1], m[2]] for m in details.MARKERS], "scenarios": extra, "drafting": drafting, "habits": other, "swings": swing, "heroes": hero_tables(store, maps, cfg, now),
-            "upcoming": upcoming, "skipped": skipped, "calendar": calendar(coming, resolve, cfg, now), "track": track_record(graded),
+            "upcoming": [{**r, "why": reasons(fc, r)} for r in upcoming], "articles": articles(cfg), "skipped": skipped, "calendar": calendar(coming, resolve, cfg, now), "track": track_record(graded),
             "matchup": {"ids": ids, "p": np.round(fc.matrix(ids), 3).tolist() if len(ids) > 1 else []},
             "backtest": json.loads(report.read_text()) if report.exists() else None}
     if drafting:

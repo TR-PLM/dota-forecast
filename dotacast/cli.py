@@ -4,7 +4,7 @@ import datetime as dt
 import sys
 import time
 
-from . import backtest, config, demo, fixtures, forecast, ingest, publish, signals
+from . import backtest, config, demo, fixtures, forecast, ingest, publish, research, signals
 from .opendota import OpenDota
 from .store import Store, load_lineups, load_maps
 
@@ -58,6 +58,14 @@ def cmd_tune(cfg, args):
     _, maps, lineups, _ = load(cfg)
     loss, best = backtest.tune(maps, lineups, cfg)
     print(f"Saved k_team={best['k_team']}, k_player={best['k_player']} to data/params.json (log loss {loss:.4f})")
+
+
+def cmd_research(cfg, args):
+    """Rerun the studies behind the articles. Read the articles again afterwards: the words do not change with the numbers."""
+    store, maps, lineups, seen = load(cfg)
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
+    for name, r in research.run(store, fc, maps, fc.rows, cfg, cfg["root"] / "reports" / "research.json").items():
+        print(name, {k: v for k, v in r.items() if k != "chart"} if isinstance(r, dict) else r)
 
 
 def cmd_run(cfg, args):
@@ -137,6 +145,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, text in {"ingest": "pull new matches (resumes an unfinished backfill)", "status": "what is in the store",
                        "tune": "choose rating speeds on older data", "backtest": "walk-forward test on the last year",
+                       "research": "rerun the studies behind the articles (slow)",
                        "run": "issue forecasts, grade old ones, build the site",
                        "demo": "build the site from invented data"}.items():
         sub.add_parser(name, help=text)
