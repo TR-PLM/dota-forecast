@@ -225,9 +225,17 @@ def articles(cfg):
         head, body = path.read_text(encoding="utf-8").split("\n\n", 1)
         head = dict(line.split(": ", 1) for line in head.splitlines())
         facts = study[head["study"]]
-        out.append({"order": list(study).index(head["study"]), "id": path.stem, "title": head["title"], "summary": head["summary"].format_map(facts), "made": study["made"],
+        out.append({"order": list(study).index(head["study"]), "id": path.stem, "title": head["title"], "author": head["author"], "summary": head["summary"].format_map(facts), "made": study["made"],
                     "body": [p.replace("\n", " ") for p in body.strip().format_map(facts).split("\n\n")], "chart": facts["chart"]})
     return sorted(out, key=lambda a: a["order"])
+
+
+def still_on(log, now, listed=None):
+    """The latest forecast of every series still to come. One that is no longer listed was cancelled, moved or given
+    other teams, so it is hidden; it stays in the log. With no list (the feed was down or empty) nothing is hidden."""
+    latest = {r["fixture_id"]: r for r in log}
+    return sorted((r for r in latest.values() if r["start"] > now and (listed is None or r["fixture_id"] in listed)),
+                  key=lambda r: r["start"])
 
 
 def reasons(fc, r):
@@ -262,17 +270,14 @@ def write_csv(path, rows, drop=("history", "heroes", "lineup", "markers", "items
             w.writerows(rows)
 
 
-def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, inline=False, coming=None, resolve=None):
+def build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, out, inline=False, coming=None, resolve=None, listed=None):
     c, out = cfg["publish"], Path(out)
     names = dict(store.db.execute("SELECT team_id, name FROM teams WHERE name IS NOT NULL AND name != ''"))
     people = dict(store.db.execute("SELECT account_id, name FROM players WHERE name IS NOT NULL AND name != ''"))
     pm = details.rows(store, maps, now, c["player_window_days"])
     teams = team_table(fc, pm, maps, names, people, cfg, now)
     everyone = player_table(store, fc, pm, names, people, cfg, now)
-    latest = {}
-    for r in log:
-        latest[r["fixture_id"]] = r
-    upcoming = sorted((r for r in latest.values() if r["start"] > now), key=lambda r: r["start"])
+    upcoming = still_on(log, now, listed)
     ids = [t["id"] for t in teams[:c["matchup_teams"]]]
     extra, books = scenario_data(store, fc, maps, seen, ids, people, cfg, now)
     heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))

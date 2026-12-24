@@ -694,9 +694,9 @@ function track(el){
 let openArticle=()=>{};
 function articlesTab(el){
   if(!D.articles.length){el.innerHTML="<h2>Articles</h2><p>No articles have been published yet.</p>";openArticle=()=>{};return}
-  const list=()=>{el.innerHTML=`<h2>Articles</h2><p class="quiet">Questions about professional Dota 2, tested on this site\u2019s own data. The code and numbers behind each one are public.</p>${D.articles.map(a=>`<article class="match"><h3 style="margin-top:0"><a href="#articles/${a.id}">${esc(a.title)}</a></h3><p style="margin:0">${esc(a.summary)}</p></article>`).join("")}`};
+  const list=()=>{el.innerHTML=`<h2>Articles</h2><p class="quiet">Questions about professional Dota 2, tested on this site\u2019s own data. The code and numbers behind each one are public.</p>${D.articles.map(a=>`<article class="match"><h3 style="margin-top:0"><a href="#articles/${a.id}">${esc(a.title)}</a></h3><p style="margin:0">${esc(a.summary)}</p><p class="quiet" style="margin:6px 0 0">By ${esc(a.author)}</p></article>`).join("")}`};
   openArticle=id=>{const a=D.articles.find(x=>x.id===id);if(!a)return list();
-    el.innerHTML=`<div class="piece"><p><a href="#articles">All articles</a></p><h2>${esc(a.title)}</h2><p class="quiet">${esc(a.summary)}</p>${a.body.map(p=>p==="[chart]"?`<div class="fig">${a.chart.kind==="bell"?bell(a.chart):spells(a.chart)}</div>`:p.startsWith("## ")?`<h3>${esc(p.slice(3))}</h3>`:`<p>${esc(p)}</p>`).join("")}
+    el.innerHTML=`<div class="piece"><p><a href="#articles">All articles</a></p><h2>${esc(a.title)}</h2><p class="quiet">${esc(a.summary)}</p><p class="quiet">By ${esc(a.author)}</p>${a.body.map(p=>p==="[chart]"?`<div class="fig">${a.chart.kind==="bell"?bell(a.chart):spells(a.chart)}</div>`:p.startsWith("## ")?`<h3>${esc(p.slice(3))}</h3>`:`<p>${esc(p)}</p>`).join("")}
     <p class="quiet">Data to ${esc(a.made)}. <a href="https://github.com/TR-PLM/dota-forecast/blob/main/dotacast/research.py">See the code</a> or <a href="https://github.com/TR-PLM/dota-forecast/blob/main/reports/research.json">the numbers</a>.</p></div>`};
   list();
 }

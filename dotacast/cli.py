@@ -75,8 +75,10 @@ def cmd_run(cfg, args):
     now, path = int(time.time()), config.resolve(cfg, cfg["publish"]["log"])
     fc = forecast.Forecaster(maps, lineups, cfg, seen)
     todo = fixtures.from_csv(cfg["root"] / "data" / "fixtures.csv")
+    feed = []
     try:
-        todo += fixtures.from_pandascore()
+        feed = fixtures.from_pandascore()
+        todo += feed
     except Exception as e:                            # ratings still publish if the fixture feed is down
         print(f"Fixture feed unavailable: {type(e).__name__}: {e}")
     resolve = fixtures.Resolver(store, cfg["root"] / "data" / "aliases.csv", maps, now)
@@ -92,7 +94,11 @@ def cmd_run(cfg, args):
     fresh, skipped = ([], []) if stale else forecast.issue(fc, todo, resolve, path, now)
     log = forecast.read_log(path)
     graded = forecast.grade(log, load_maps(store, cfg, every=True))
-    data = publish.build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, cfg["root"] / "public", coming=coming, resolve=resolve)
+    listed = {f["fixture_id"] for f in todo} - {s["fixture_id"] for s in skipped} if feed else None
+    for r in publish.still_on(log, now):
+        if listed is not None and r["fixture_id"] not in listed:
+            print(f"  hidden, no longer in the feed: {r['name_a']} v {r['name_b']}, {when(r['start'])}")
+    data = publish.build(store, cfg, fc, maps, lineups, seen, log, graded, skipped, now, cfg["root"] / "public", coming=coming, resolve=resolve, listed=listed)
     print(f"{len(fresh)} new forecasts, {len(skipped)} fixtures skipped, {len(graded)} graded")
     for s in skipped[:20]:
         print(f"  skipped {s['a']} v {s['b']}: {s['why']}")
