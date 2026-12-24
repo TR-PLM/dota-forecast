@@ -53,7 +53,11 @@ dialog::backdrop{background:rgba(8,20,17,.6)}
 .close{float:right;background:none;border:1px solid var(--ink2);padding:5px 12px;cursor:pointer}
 svg{display:block;width:100%;height:auto}svg text{fill:var(--ink2);font-size:13px;font-family:inherit}
 @media (max-width:560px){svg text{font-size:20px}th,td{padding:8px 7px!important}th,.t{white-space:normal!important}dialog{padding:16px!important}dialog td{white-space:normal!important}}
-#wc text,.fig text{font-size:13px}.fig{background:var(--surface);padding:14px 16px;max-width:820px;margin-bottom:12px}.fig [data-id]{cursor:pointer}.fig .who{fill:var(--ink)}.fig .b{font-weight:600}.halo{paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none}.hot{fill:var(--fav);stroke:var(--surface);stroke-width:2}.cool{fill:var(--surface);stroke:var(--ink2);stroke-width:2}
+#wc text,.fig text{font-size:13px}[data-view=chart] .as-table,[data-view=table] .as-chart{display:none!important}
+.view{display:inline-flex;border:1px solid var(--ink2);margin:0 0 12px}.view button{background:var(--surface);border:0;padding:7px 16px;cursor:pointer;color:var(--ink2)}.view button[aria-pressed=true]{background:var(--fav);color:var(--fav-ink);font-weight:600}
+.minis{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,45%),1fr));gap:10px}.mini{background:var(--surface);border:0;padding:12px 14px;text-align:left;cursor:pointer;min-width:0}.mini b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mini span{color:var(--ink2);font-size:.94rem}
+.heat td{border:2px solid var(--surface);text-align:center}.heat th{text-align:center}.heat th:not(.t){width:20%}.heat .t{text-align:left}
+.fig{background:var(--surface);padding:14px 16px;max-width:820px;margin-bottom:12px}.fig [data-id]{cursor:pointer}.fig .who{fill:var(--ink)}.fig .b{font-weight:600}.halo{paint-order:stroke;stroke:var(--surface);stroke-width:4px;pointer-events:none}.hot{fill:var(--fav);stroke:var(--surface);stroke-width:2}.cool{fill:var(--surface);stroke:var(--ink2);stroke-width:2}
 .key{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0 0 8px;color:var(--ink2);font-size:.94rem}.key span{display:flex;align-items:center;gap:6px}.key svg{width:14px;height:14px}.spark{width:150px;height:34px;margin:-4px 0}.low{display:flex;justify-content:flex-end;align-items:center;gap:8px;white-space:nowrap}@media (max-width:560px){.spark{width:84px;height:24px}.low{flex-direction:column;align-items:flex-end;gap:2px}}.low b{font-weight:400;min-width:2.3em}
 .tip{position:relative;min-height:1.5em;color:var(--ink2);font-size:.94rem}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:16px 0}
@@ -82,6 +86,14 @@ const day=t=>date(t,{weekday:"long",day:"numeric",month:"long"}),clock=t=>date(t
 const short=t=>date(t,{day:"numeric",month:"short"});
 const long=t=>date(t,{day:"numeric",month:"short",year:"numeric"});
 let D;
+// One choice of charts or tables for the whole site. Each section with both has its own copy of the switch.
+const root=document.documentElement;
+try{root.dataset.view=localStorage.getItem("view")==="table"?"table":"chart"}catch{root.dataset.view="chart"}
+const dual=()=>`<div class="view" role="group" aria-label="Show as">${[["chart","Chart"],["table","Table"]].map(([k,n])=>`<button data-view="${k}" aria-pressed="${root.dataset.view===k}">${n}</button>`).join("")}</div>`;
+document.addEventListener("click",e=>{const b=e.target.closest(".view button");if(!b)return;
+  const top=b.getBoundingClientRect().top;root.dataset.view=b.dataset.view;try{localStorage.setItem("view",b.dataset.view)}catch{}
+  document.querySelectorAll(".view button").forEach(x=>x.setAttribute("aria-pressed",x.dataset.view===b.dataset.view));
+  if(!b.closest("dialog"))scrollBy(0,b.getBoundingClientRect().top-top)});            // keep the pressed switch where it was
 
 function river(a,draw,b,label){
   const cut=100*(a+draw/2),fav=a>=b,s=9;
@@ -328,9 +340,11 @@ function simulator(el){
   <p class="quiet" style="margin-top:12px">Series are best of three and the final is best of five. In the groups, every pair of teams plays two matches; the top half starts in the upper bracket and the rest one loss from going out. Sides are treated as neutral, and nobody\u2019s form changes during the event.</p>`;
   const run=()=>{const ids=[...el.querySelectorAll("#st select")].map(s=>+s.value),n=ids.length;
     if(new Set(ids).size!==n){$("#so").innerHTML="<p>Each team can only be entered once.</p>";return}
-    const r=simulate(ids,$("#sf").value).map((v,i)=>({name:nm[M.ids[ids[i]]],seed:i+1,win:v[0],final:v[1],four:v[2],eight:v[3]}));$("#so").innerHTML="";
+    const r=simulate(ids,$("#sf").value).map((v,i)=>({name:nm[M.ids[ids[i]]],seed:i+1,win:v[0],final:v[1],four:v[2],eight:v[3]}));$("#so").innerHTML=dual()+`<div id="sg" class="as-chart"></div><div id="sb" class="as-table"></div>`;
+    const stage=[...(n>8?[["eight","Top eight"]]:[]),["four","Top four"],["final","Reaches the final"],["win","Wins it"]];
+    $("#sg").innerHTML=block("Chance of reaching each stage",`<table class="heat"><tr><th class="t">Team</th>${stage.map(s=>`<th>${s[1]}</th>`).join("")}</tr>${r.slice().sort((a,b)=>b.win-a.win).map(x=>`<tr><td class="t">${esc(x.name)}</td>${stage.map(([k])=>`<td style="background:color-mix(in srgb,var(--fav) ${(70*x[k]).toFixed(0)}%,var(--surface))">${chance(x[k])}</td>`).join("")}</tr>`).join("")}</table>`)+`<p class="quiet" style="margin-top:8px">Darker means more likely.</p>`;
     const bar=v=>`<span class="bar" aria-hidden="true"><i style="width:${100*v}%"></i></span>${chance(v)}`;
-    table($("#so"),[{k:"name",n:"Team",t:1,v:x=>x.name},N("seed","Seed"),N("win","Wins it",bar),N("final","Reaches the final",v=>chance(v)),N("four","Top four",v=>chance(v)),...(n>8?[N("eight","Top eight",v=>chance(v))]:[])],r,null,"win",16)};
+    table($("#sb"),[{k:"name",n:"Team",t:1,v:x=>x.name},N("seed","Seed"),N("win","Wins it",bar),N("final","Reaches the final",v=>chance(v)),N("four","Top four",v=>chance(v)),...(n>8?[N("eight","Top eight",v=>chance(v))]:[])],r,null,"win",16)};
   const fill=()=>{const g=$("#sf").value==="groups";$("#sn").options[0].disabled=g;if(g&&$("#sn").value==="4")$("#sn").value="8";
     const n=+$("#sn").value,by=(x,y)=>D.teams.find(t=>t.id===M.ids[y]).strength-D.teams.find(t=>t.id===M.ids[x]).strength,first=$("#se").value===""?[]:[...ready[$("#se").value][1]].sort(by),rest=M.ids.map((_,i)=>i).filter(i=>!first.includes(i)),ids=[...first,...rest].slice(0,n).sort(by);
     $("#st").innerHTML=ids.map((k,i)=>`<label>Seed ${i+1}<select>${all.map(([t,j])=>`<option value="${j}" ${j===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`).join("");el.querySelectorAll("#st select").forEach(s=>s.onchange=run);run()};
@@ -355,11 +369,24 @@ function table(el,cols,rows,open,start,limit=50){
 }
 const N=(k,n,f,h)=>({k,n,h,v:r=>r[k],f:f?r=>f(r[k],r):r=>r[k].toLocaleString("en-GB")});
 const rate={k:"rate",n:"Matches won",v:r=>r.maps?r.won/r.maps:null,f:r=>r.maps?`${pct(r.won/r.maps)} of ${r.maps}`:"none"};
+// every team on the same scales, with the other leading teams faint behind it
+function ratingCharts(el,note){
+  const all=D.teams.filter(t=>t.history.length>1).sort((a,b)=>b.elo-a.elo),lead=all.slice(0,12);if(!all.length)return()=>{};
+  const W=200,H=84,t1=Math.max(...all.map(t=>t.history.at(-1)[0])),t0=Math.min(...lead.map(t=>t.history[0][0]));
+  const paint=(q="")=>{q=q.trim().toLowerCase();
+    const show=q?all.filter(t=>(t.name+" "+t.lineup.join(" ")).toLowerCase().includes(q)).slice(0,12):lead,v=[...new Set([...lead,...show])].flatMap(t=>t.history.map(h=>h[1])),lo=Math.min(...v),hi=Math.max(...v);
+    const pts=t=>t.history.filter(h=>h[0]>=t0).map(h=>`${(3+(W-10)*(h[0]-t0)/(t1-t0)).toFixed(1)},${(5+(H-10)*(hi-h[1])/(hi-lo||1)).toFixed(1)}`),back=lead.map(t=>`<polyline points="${pts(t).join(" ")}" fill="none" stroke="var(--line)" stroke-width="1"/>`).join("");
+    note.textContent=show.length?`Team rating from ${short(t0)} to ${short(t1)}, ${q?"for teams that match your search":"for the 12 highest rated teams"}. All share one scale, from ${lo.toLocaleString("en-GB")} to ${hi.toLocaleString("en-GB")}. The number is the rating now and its change in 30 days.`:"No match for that search.";
+    el.innerHTML=show.map(t=>{const p=pts(t),e=(p.at(-1)||"0,0").split(",");return`<button class="mini" data-id="${t.id}"><b>${esc(t.name)}</b><span>${t.elo.toLocaleString("en-GB")}${t.change==null?"":`, ${sign(t.change)}`}</span><svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${back}<polyline points="${p.join(" ")}" fill="none" stroke="var(--fav)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${e[0]}" cy="${e[1]}" r="4" fill="var(--fav)" stroke="var(--surface)" stroke-width="1.5"/></svg></button>`}).join("")};
+  el.onclick=e=>{const b=e.target.closest("[data-id]");if(b)teamBox(all.find(t=>t.id===+b.dataset.id))};
+  paint();return paint;
+}
 function teams(el){
-  el.innerHTML=`<h2>Team ratings</h2><p class="quiet">Strength is the average chance of winning a match against the ${Math.min(20,D.teams.length)} best active teams. Select a team for its lineup and rating history. Record covers 90 days.</p>
-  <div class="tools"><label>Find a team or player<input id="tq" type="search"></label></div>`;
-  const f=table(el,[{k:"name",n:"Team",t:1,v:r=>r.name},N("strength","Strength",v=>pct(v,1)),N("elo","Team rating"),N("lineup_elo","Lineup rating",null,"Average rating of the five current players"),N("change","30-day change",sign),rate,N("together","Matches as this five"),{k:"style",n:"Style",t:1,v:r=>r.habits&&r.habits.style?r.habits.style.style:null,f:r=>r.habits&&r.habits.style?r.habits.style.style:""}],D.teams,teamBox,"strength");
-  $("#tq").oninput=e=>f(e.target.value);
+  el.innerHTML=`<h2>Team ratings</h2><p class="quiet">Strength is the average chance of winning a match against the ${Math.min(20,D.teams.length)} best active teams. Select a team for its lineup and rating history. Record covers 90 days.</p>${dual()}
+  <div class="tools" style="margin-top:0"><label>Find a team or player<input id="tq" type="search"></label></div><div class="as-chart"><p class="quiet" id="tn"></p><div id="tc" class="minis"></div></div><div id="tt" class="as-table"></div>`;
+  const chart=ratingCharts($("#tc"),$("#tn"));
+  const f=table($("#tt"),[{k:"name",n:"Team",t:1,v:r=>r.name},N("strength","Strength",v=>pct(v,1)),N("elo","Team rating"),N("lineup_elo","Lineup rating",null,"Average rating of the five current players"),N("change","30-day change",sign),rate,N("together","Matches as this five"),{k:"style",n:"Style",t:1,v:r=>r.habits&&r.habits.style?r.habits.style.style:null,f:r=>r.habits&&r.habits.style?r.habits.style.style:""}],D.teams,teamBox,"strength");
+  $("#tq").oninput=e=>{f(e.target.value);chart(e.target.value)};
   const S=D.habits.styles,C=D.habits.changes,x=document.createElement("div");el.append(x);
   x.innerHTML=(S?`<h2 style="margin-top:40px">Playing styles</h2><p class="quiet">The strongest teams, split by how much they fight and how early they take Roshan and the first tower. Teams close to the middle on both are Balanced.</p>
   ${block("Styles",`<table><tr><th class="t">Style</th><th class="t">What it means</th><th>Teams now</th></tr>${STYLE.map(([n,w])=>`<tr><td class="t">${n}</td><td class="t">${w}</td><td>${S.styles[n]}</td></tr>`).join("")}</table>`)}
@@ -370,7 +397,7 @@ function teams(el){
 }
 const beyond=v=>!!v&&Math.abs(v[1]-v[2])>v[3];
 const KEY=`<div class="key"><span><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" class="hot"/></svg>More than luck would usually give</span><span><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="4.5" class="cool"/></svg>Could be luck</span>`;
-// a click or tap on a chart opens the team; the table below does the same from the keyboard
+// a click or tap on a chart opens the team; the table view does the same from the keyboard
 const openable=(el,rows)=>el.onclick=e=>{const g=e.target.closest("[data-id]");if(g)teamBox(rows.find(t=>t.id===+g.dataset.id))};
 function luckChart(el,rows){
   const small=innerWidth<600,W=small?380:760,name=small?118:170,R=small?46:56,v=rows.map(t=>({t,g:t.swing.luck[1]-t.swing.luck[2],m:t.swing.luck[3]})).sort((a,b)=>b.g-a.g),n=v.length>24?10:v.length;
@@ -381,11 +408,11 @@ function luckChart(el,rows){
   show_.forEach((d,i)=>{const y=38+i*26;if(!d){s+=`<rect x="0" y="${y-12}" width="${W}" height="24" fill="var(--surface)"/><text x="0" y="${y+4}">${v.length-2*n} teams in between</text>`;return}
     const hot=beyond(d.t.swing.luck),cut=small&&d.t.name.length>15?d.t.name.slice(0,14)+"\u2026":d.t.name;
     s+=`<g data-id="${d.t.id}"><title>${esc(d.t.name)}: won ${d.t.swing.luck[1]} of ${d.t.swing.luck[0]}, deserved ${d.t.swing.luck[2].toFixed(1)}. Luck could explain a gap of ${d.m.toFixed(1)}</title><rect x="0" y="${y-13}" width="${W}" height="26" fill="transparent"/><text x="0" y="${y+4}" class="who${hot?" b":""}">${esc(cut)}</text><rect x="${X(-d.m)}" y="${y-5}" width="${X(d.m)-X(-d.m)}" height="10" rx="5" fill="var(--dog)"/><circle cx="${X(d.g)}" cy="${y}" r="6" class="${hot?"hot":"cool"}"/><text x="${W}" y="${y+4}" text-anchor="end" class="who${hot?" b":""}">${d.g>0?"+":d.g<0?"\u2212":""}${Math.abs(d.g).toFixed(1)}</text></g>`});
-  el.innerHTML=`${KEY}<span><svg viewBox="0 0 28 14" style="width:28px"><rect y="2" width="28" height="10" rx="5" fill="var(--dog)"/></svg>What luck could explain</span></div><div class="fig"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Matches won above or below expectation, by team. The same figures are in the table below.">${s}</svg></div>`;
+  el.innerHTML=`${KEY}<span><svg viewBox="0 0 28 14" style="width:28px"><rect y="2" width="28" height="10" rx="5" fill="var(--dog)"/></svg>What luck could explain</span></div><div class="fig"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Matches won above or below expectation, by team. Choose Table for the figures.">${s}</svg></div>`;
   openable(el,rows);
 }
 function closingChart(el,all,L){
-  const rows=all.filter(t=>t.swing.closed&&t.swing.rescued);if(rows.length<5)return;
+  const rows=all.filter(t=>t.swing.closed&&t.swing.rescued);if(rows.length<5){el.innerHTML="<p>Not enough matches for a chart yet.</p>";return}
   const small=innerWidth<600,W=small?380:760,H=small?380:440,l=44,r=14,t=26,b=44,f=(d,k)=>100*d.swing[k][1]/d.swing[k][0];
   const span=k=>{const v=rows.map(d=>f(d,k));return[Math.max(0,Math.floor((Math.min(...v)-3)/10)*10),Math.min(100,Math.ceil((Math.max(...v)+3)/10)*10)]},[x0,x1]=span("closed"),[y0,y1]=span("rescued"),X=v=>l+12+(W-l-r-24)*(v-x0)/(x1-x0),Y=v=>H-b-10-(H-t-b-20)*(v-y0)/(y1-y0),mx=100*L.closed[1]/L.closed[0],my=100*L.rescued[1]/L.rescued[0];
   let s="";for(let v=x0;v<=x1;v+=10)s+=`<line x1="${X(v)}" x2="${X(v)}" y1="${t}" y2="${H-b}" stroke="var(--line)"/><text x="${X(v)}" y="${H-b+17}" text-anchor="middle">${v}%</text>`;
@@ -396,18 +423,20 @@ function closingChart(el,all,L){
   for(const d of order){if(!left)break;const x=X(f(d,"closed")),y=Y(f(d,"rescued")),w=d.name.length*7+4;
     for(const[q,tx,ty,an]of[[[x+9,y-8,x+9+w,y+8],x+10,y+4,"start"],[[x-9-w,y-8,x-9,y+8],x-10,y+4,"end"],[[x-w/2,y-25,x+w/2,y-9],x,y-12,"middle"],[[x-w/2,y+9,x+w/2,y+25],x,y+21,"middle"]])if(clear(q)){used.push(q);left--;names+=`<text x="${tx}" y="${ty}" text-anchor="${an}" class="who halo${hot(d)?" b":""}">${esc(d.name)}</text>`;break}}
   s+=order.slice().reverse().map(d=>`<g data-id="${d.id}"><title>${esc(d.name)}: closed out ${d.swing.closed[1]} of ${d.swing.closed[0]}, came back in ${d.swing.rescued[1]} of ${d.swing.rescued[0]}</title><circle cx="${X(f(d,"closed"))}" cy="${Y(f(d,"rescued"))}" r="12" fill="transparent"/><circle cx="${X(f(d,"closed"))}" cy="${Y(f(d,"rescued"))}" r="6" class="${hot(d)?"hot":"cool"}"/></g>`).join("")+names;
-  el.innerHTML=`<h2 style="margin-top:32px">Closing and comebacks</h2><p class="quiet">Further right means a team wins more often once it reaches an 80% chance after 10 minutes. Higher means it wins more often after first falling to 20%. Dashed lines are the average of all teams: ${pct(mx/100)} closed out and ${pct(my/100)} won back. Select a dot for the team.</p>${KEY}</div><div class="fig"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Each team\u2019s closing rate against its comeback rate. The same figures are in the table below.">${s}</svg></div>`;
+  el.innerHTML=`<p class="quiet">Further right is better at closing out, and higher is better at coming back. Dashed lines are the average of all teams. Select a dot for the team.</p>${KEY}</div><div class="fig"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Each team\u2019s closing rate against its comeback rate. Choose Table for the figures.">${s}</svg></div>`;
   openable(el,rows);
 }
 function luckTable(el){
   const W=D.swings,rows=D.teams.filter(t=>t.swing&&t.swing.luck);if(!W||!rows.length)return;
   const L=W.league,c=W.carry.luck,x=document.createElement("div");el.append(x);
-  x.innerHTML=`<h2 style="margin-top:40px">Deserved wins</h2><p class="quiet">Last ${D.player_days} days. Deserved wins add up each team\u2019s win chance at 20 minutes, from the gold lead, objectives and how strong both teams were. The chart shows how many more or fewer matches each team won.</p>
-  <div id="lg"></div><p class="quiet">${c?`Most of the gap is luck. A team\u2019s gap in one four-month period says little about the next (correlation ${c[1].toFixed(2)}, where 1 is perfect and 0 is none). `:""}With ${rows.length} teams, luck alone would fill about ${Math.max(1,Math.round(rows.length/20))} of the dots.</p>
-  <div id="cc"></div><h3>Every team</h3>`;
+  x.innerHTML=`<h2 style="margin-top:40px">Deserved wins</h2><p class="quiet">Last ${D.player_days} days. Deserved wins add up each team\u2019s win chance at 20 minutes, from the gold lead, objectives and how strong both teams were. Compare them with the matches each team really won.</p>${dual()}
+  <div id="lg" class="as-chart"></div><div id="lt" class="as-table"></div><p class="quiet" style="margin-top:12px">${c?`Most of the gap is luck. A team\u2019s gap in one four-month period says little about the next (correlation ${c[1].toFixed(2)}, where 1 is perfect and 0 is none). `:""}With ${rows.length} teams, luck alone would put about ${Math.max(1,Math.round(rows.length/20))} outside the range it usually explains.</p>
+  <h2 style="margin-top:32px">Closing and comebacks</h2><p class="quiet">How often each team wins once it reaches an 80% chance after 10 minutes, and how often it wins after first falling to 20%. Across all teams, ${pct(L.closed[1]/L.closed[0])} were closed out and ${pct(L.rescued[1]/L.rescued[0])} were won back.</p>${dual()}<div id="cc" class="as-chart"></div><div id="ct" class="as-table"></div>`;
   luckChart($("#lg"),rows);closingChart($("#cc"),rows,L);
   const g=t=>t.swing.luck,rt=(k,n,h)=>[{k,n,h,v:t=>t.swing[k]?t.swing[k][1]/t.swing[k][0]:null,f:t=>t.swing[k]?`${pct(t.swing[k][1]/t.swing[k][0])} of ${t.swing[k][0]}`:"too few"},{k:k+"u",n:"Expected",h:"What the win chance said at that moment",v:t=>t.swing[k]?t.swing[k][2]/t.swing[k][0]:null,f:t=>t.swing[k]?pct(t.swing[k][2]/t.swing[k][0]):""}];
-  table(x,[{k:"name",n:"Team",t:1,v:t=>t.name},{k:"n",n:"Matches",v:t=>g(t)[0],f:t=>g(t)[0]},{k:"w",n:"Won",v:t=>g(t)[1],f:t=>g(t)[1]},{k:"d",n:"Deserved",v:t=>g(t)[2],f:t=>g(t)[2].toFixed(1)},{k:"gap",n:"Difference",v:t=>g(t)[1]-g(t)[2],f:t=>gap(g(t))},...rt("closed","Closed out","Won after reaching an 80% chance"),...rt("rescued","Came back","Won after falling to a 20% chance")],rows,teamBox,"gap",15);
+  const nm={k:"name",n:"Team",t:1,v:t=>t.name};
+  table($("#lt"),[nm,{k:"n",n:"Matches",v:t=>g(t)[0],f:t=>g(t)[0]},{k:"w",n:"Won",v:t=>g(t)[1],f:t=>g(t)[1]},{k:"d",n:"Deserved",v:t=>g(t)[2],f:t=>g(t)[2].toFixed(1)},{k:"gap",n:"Difference",v:t=>g(t)[1]-g(t)[2],f:t=>gap(g(t))}],rows,teamBox,"gap",15);
+  table($("#ct"),[nm,...rt("closed","Closed out","Won after reaching an 80% chance"),...rt("rescued","Came back","Won after falling to a 20% chance")],rows,teamBox,"closed",15);
 }
 const gap=v=>`${v[1]-v[2]>0?"+":v[1]<v[2]?"\u2212":""}${Math.abs(v[1]-v[2]).toFixed(1)} \u00b1${v[3].toFixed(1)}`;
 function swingBlock(s){
@@ -420,19 +449,19 @@ const REPLAY={};
 // the winner's chance through the match, with its lowest point marked; above the middle line means ahead
 function spark(m){
   const q=m.won?m.p:m.p.map(v=>100-v),x=i=>(5+i*150/(q.length-1)).toFixed(1),y=v=>(31-v*.27).toFixed(1),k=q.slice(0,-1).reduce((b,v,i)=>v<q[b]?i:b,0);
-  return`<svg class="spark" viewBox="0 0 160 36" role="img" aria-label="Lowest at minute ${k}"><title>Lowest at minute ${k}</title><line x1="5" x2="155" y1="${y(50)}" y2="${y(50)}" stroke="var(--line)"/><polyline points="${q.map((v,i)=>x(i)+","+y(v)).join(" ")}" fill="none" stroke="var(--fav)" stroke-width="1.75" stroke-linejoin="round"/><circle cx="${x(k)}" cy="${y(q[k])}" r="3.5" fill="var(--ink)" stroke="var(--surface)" stroke-width="1.5"/></svg>`;
+  return`<svg class="spark as-chart" viewBox="0 0 160 36" role="img" aria-label="Lowest at minute ${k}"><title>Lowest at minute ${k}</title><line x1="5" x2="155" y1="${y(50)}" y2="${y(50)}" stroke="var(--line)"/><polyline points="${q.map((v,i)=>x(i)+","+y(v)).join(" ")}" fill="none" stroke="var(--fav)" stroke-width="1.75" stroke-linejoin="round"/><circle cx="${x(k)}" cy="${y(q[k])}" r="3.5" fill="var(--ink)" stroke="var(--surface)" stroke-width="1.5"/></svg>`;
 }
 let showReplays=()=>{};
 function matchesTab(el){
   const W=D.swings;if(!W||!W.sets.length){el.innerHTML="<h2>Matches</h2><p>No match timelines have been collected yet.</p>";return}
   const years=[...new Set(W.sets.filter(s=>s.year).map(s=>s.year))].sort((a,b)=>b-a);
-  el.innerHTML=`<h2>Matches</h2><p class="quiet">How the win chance moved in each match, and what moved it. Select a match for its graph. Drama adds up every change in the win chance, so 200 points means it moved by two full swings from 0% to 100%. The small lines follow the winner: above the middle it was ahead, and the dot and percentage mark its lowest point.</p>
+  el.innerHTML=`<h2>Matches</h2><p class="quiet">How the win chance moved in each match, and what moved it. Select a match for its graph. Drama adds up every change in the win chance, so 200 points means it moved by two full swings from 0% to 100%.<span class="as-chart"> The small lines follow the winner: above the middle it was ahead, and the dot and percentage mark its lowest point.</span></p>${dual()}
   <div class="tools"><label>Matches from<select id="xs">${W.sets.filter(s=>!s.year).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join("")}${years.map(y=>`<optgroup label="${y}">${W.sets.filter(s=>s.year===y).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join("")}</optgroup>`).join("")}</select></label><label>Find a team<input id="xq" type="search"></label></div><div id="xo" aria-live="polite"></div>`;
   const load=async()=>{const id=$("#xs").value,box=$("#xo");box.innerHTML="<p>Loading</p>";
     try{REPLAY[id]??=(D.replays&&D.replays[id])||await(await fetch(`replays/${id}.json?${D.generated}`)).json()}catch{if($("#xs").value===id)box.innerHTML="<p>These matches did not load. Choose them again to retry.</p>";return}
     if($("#xs").value!==id)return;
     const set=W.sets.find(s=>s.id===id),rows=REPLAY[id].map(m=>({...m,name:`${m.a} v ${m.b}`}));box.innerHTML=set.year&&rows.some(m=>m.t<W.rated_from)?`<p class="quiet">Ratings do not go back this far, so these matches start near 50%.</p>`:"";
-    const f=table(box,[{k:"name",n:"Match",t:1,v:r=>r.name},{k:"w",n:"Winner",t:1,v:r=>r.won?r.a:r.b,f:r=>esc(r.won?r.a:r.b)},{k:"path",n:"Winner\u2019s chance",h:"Sort by the biggest comebacks",v:r=>-r.low,f:r=>`<span class="low">${spark(r)}<b>${r.low<1?"&lt;1":r.low}%</b></span>`},{k:"moved",n:"Drama",v:r=>r.moved,f:r=>Math.round(100*r.moved)+" pts"},{k:"len",n:"Length",v:r=>r.len,f:r=>time(r.len)},{k:"t",n:"Played",v:r=>r.t,f:r=>set.year?long(r.t):short(r.t)},...(set.year?[]:[{k:"e",n:"Event",t:1,v:r=>r.e,f:r=>esc(r.e)}])],rows,replayBox,"moved",25);
+    const f=table(box,[{k:"name",n:"Match",t:1,v:r=>r.name},{k:"w",n:"Winner",t:1,v:r=>r.won?r.a:r.b,f:r=>esc(r.won?r.a:r.b)},{k:"path",n:`Winner\u2019s <span class="as-table">lowest </span>chance`,h:"Sort by the biggest comebacks",v:r=>-r.low,f:r=>`<span class="low">${spark(r)}<b>${r.low<1?"&lt;1":r.low}%</b></span>`},{k:"moved",n:"Drama",v:r=>r.moved,f:r=>Math.round(100*r.moved)+" pts"},{k:"len",n:"Length",v:r=>r.len,f:r=>time(r.len)},{k:"t",n:"Played",v:r=>r.t,f:r=>set.year?long(r.t):short(r.t)},...(set.year?[]:[{k:"e",n:"Event",t:1,v:r=>r.e,f:r=>esc(r.e)}])],rows,replayBox,"moved",25);
     $("#xq").oninput=e=>f(e.target.value);f($("#xq").value)};
   $("#xs").onchange=load;load();
   showReplays=id=>{$("#xs").value=id;$("#xq").value="";load()};
@@ -502,10 +531,10 @@ function calib(c,id){
   const W=620,H=290,L=52,R=16,T=14,B=46,x=v=>L+(W-L-R)*(v-.5)/.5,y=v=>T+(H-T-B)*(1-v);
   let g="";for(const v of[0,.25,.5,.75,1])g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${pct(v)}</text>`;
   for(const v of[.5,.6,.7,.8,.9,1])g+=`<text x="${x(v)}" y="${H-B+18}" text-anchor="middle">${pct(v)}</text>`;
-  return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="How often favourites won, by forecast. The table below has the same numbers.">${g}<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">Forecast for the favourite</text>
+  return`${dual()}<div class="as-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="How often favourites won, by forecast. Choose Table for the figures.">${g}<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle">Forecast for the favourite</text>
   <line x1="${x(.5)}" y1="${y(.5)}" x2="${x(1)}" y2="${y(1)}" stroke="var(--ink2)" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${x(.99)}" y="${y(.1)}" text-anchor="end">Dashed line: perfect honesty</text>
-  ${c.map(b=>`<g><title>Said ${pct(b.said)}, won ${pct(b.won)} of ${b.n}</title><rect x="${x(b.said)-14}" y="${T}" width="28" height="${H-T-B}" fill="transparent"/><line x1="${x(b.said)}" x2="${x(b.said)}" y1="${y(b.low)}" y2="${y(b.high)}" stroke="var(--fav)" stroke-width="2"/><circle cx="${x(b.said)}" cy="${y(b.won)}" r="6" fill="var(--fav)" stroke="var(--surface)" stroke-width="2"/></g>`).join("")}</svg>
-  <div class="scroll" tabindex="0" role="region" aria-label="Forecast accuracy by range"><table><tr><th class="t">Forecast</th><th>Series</th><th>Average forecast</th><th>Favourite won</th><th>Likely range</th></tr>${c.map(b=>`<tr><td class="t">${pct(b.lo)} to ${pct(b.hi)}</td><td>${b.n}</td><td>${pct(b.said)}</td><td>${pct(b.won)}</td><td>${pct(b.low)} to ${pct(b.high)}</td></tr>`).join("")}</table></div>`;
+  ${c.map(b=>`<g><title>Said ${pct(b.said)}, won ${pct(b.won)} of ${b.n}</title><rect x="${x(b.said)-14}" y="${T}" width="28" height="${H-T-B}" fill="transparent"/><line x1="${x(b.said)}" x2="${x(b.said)}" y1="${y(b.low)}" y2="${y(b.high)}" stroke="var(--fav)" stroke-width="2"/><circle cx="${x(b.said)}" cy="${y(b.won)}" r="6" fill="var(--fav)" stroke="var(--surface)" stroke-width="2"/></g>`).join("")}</svg></div>
+  <div class="scroll as-table" tabindex="0" role="region" aria-label="Forecast accuracy by range"><table><tr><th class="t">Forecast</th><th>Series</th><th>Average forecast</th><th>Favourite won</th><th>Likely range</th></tr>${c.map(b=>`<tr><td class="t">${pct(b.lo)} to ${pct(b.hi)}</td><td>${b.n}</td><td>${pct(b.said)}</td><td>${pct(b.won)}</td><td>${pct(b.low)} to ${pct(b.high)}</td></tr>`).join("")}</table></div>`;
 }
 function heroes(el){
   if(!D.heroes.length){el.innerHTML="<h2>Heroes and builds</h2><p>Item data appears here once parsed matches have been collected.</p>";return}
@@ -516,9 +545,16 @@ function heroes(el){
     f($("#hq").value);$("#hq").oninput=e=>f(e.target.value)};
   $("#hw").onchange=draw;draw();
 }
+// when each item is usually bought: a bar for the middle half of purchases and a dot for the middle one
+function itemChart(items){
+  if(!items.length)return"<p>Not enough parsed matches yet.</p>";
+  const v=items.slice().sort((a,b)=>a[4]-b[4]),small=innerWidth<600,W=small?380:680,L=small?128:190,R=small?40:62,H=30+v.length*26+18,end=Math.ceil(Math.max(...v.map(i=>i[5]))/300)*300,X=s=>L+(W-L-R)*s/end,step=end>2400||small?600:300;
+  let g="";for(let s=0;s<=end;s+=step)g+=`<line x1="${X(s)}" x2="${X(s)}" y1="22" y2="${H-18}" stroke="var(--line)"/><text x="${X(s)}" y="13" text-anchor="middle">${s/60}</text>`;
+  return`<div class="fig" style="padding:0"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Usual purchase time of each item. Choose Table for the figures.">${g}<text x="${W}" y="13" text-anchor="end">Won</text>${v.map((i,k)=>{const y=38+k*26,n=small&&i[0].length>17?i[0].slice(0,16)+"\u2026":i[0];return`<g><title>${esc(i[0])}: usually ${time(i[3])} to ${time(i[5])}, middle ${time(i[4])}. Won ${i[6]} of ${i[1]}</title><rect x="0" y="${y-13}" width="${W}" height="26" fill="transparent"/><text x="0" y="${y+4}" class="who">${esc(n)}</text><rect x="${X(i[3])}" y="${y-5}" width="${Math.max(2,X(i[5])-X(i[3]))}" height="10" rx="5" fill="var(--dog)"/><circle cx="${X(i[4])}" cy="${y}" r="6" class="hot"/><text x="${W}" y="${y+4}" text-anchor="end">${pct(i[6]/i[1])}</text></g>`}).join("")}<text x="${L}" y="${H-3}">Minutes into the match</text></svg></div>`;
+}
 const heroBox=(h,w)=>show(h.name,`<p class="quiet">${esc(w.label)}: ${h.maps} matches, won ${pct(h.won/h.maps)}.</p>
-  <h3>Item timings</h3><p class="quiet">The middle half of purchases falls in the usual range. Ahead and behind split the usual time by who led at 10 minutes. The last column compares the faster half of buyers with the slower half after allowing for the team\u2019s gold lead at 10 minutes. If the margin is larger than the gap, treat it as no difference. Late items also turn up mostly in long matches, so win rates here do not prove that an item wins games.</p>
-  ${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Ahead / behind</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${i[8]&&i[9]?time(i[8])+" / "+time(i[9]):""}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}
+  <h3>Item timings</h3><p class="quiet">The middle half of purchases falls in the usual range.<span class="as-chart"> The bar shows that range and the dot marks the middle purchase.</span><span class="as-table"> Ahead and behind split the usual time by who led at 10 minutes. The last column compares the faster half of buyers with the slower half after allowing for the team\u2019s gold lead at 10 minutes. If the margin is larger than the gap, treat it as no difference.</span> Late items also turn up mostly in long matches, so win rates here do not prove that an item wins games.</p>${dual()}
+  <div class="as-chart">${itemChart(h.items)}</div><div class="as-table">${block("Item timings",`<table><tr><th class="t">Item</th><th>Bought in</th><th>Usual time</th><th>Usual range</th><th>Ahead / behind</th><th>Won</th><th>Fast v slow</th></tr>${h.items.map(i=>`<tr><td class="t">${esc(i[0])}</td><td>${i[2]}%</td><td>${time(i[4])}</td><td>${time(i[3])} to ${time(i[5])}</td><td>${i[8]&&i[9]?time(i[8])+" / "+time(i[9]):""}</td><td>${pct(i[6]/i[1])} of ${i[1]}</td><td>${i[7]?`${i[7][0]>0?"+":i[7][0]<0?"\u2212":""}${Math.abs(i[7][0])} \u00b1${i[7][1]} pts`:"too few"}</td></tr>`).join("")}</table>`)}</div>
   <h3>Common build orders</h3><p class="quiet">First three big items, leaving out boots.</p>
   ${h.builds.length?block("Build orders",`<table><tr><th class="t">Build</th><th>Matches</th><th>Won</th><th>Complete by</th></tr>${h.builds.map(b=>`<tr><td class="t" style="white-space:normal;min-width:220px">${b[0].map(esc).join(", then ")}</td><td>${b[1]}</td><td>${pct(b[2]/b[1])}</td><td>${time(b[3])}</td></tr>`).join("")}</table>`):"<p>No build order has been repeated often enough yet.</p>"}`,[]);
 let EV;
