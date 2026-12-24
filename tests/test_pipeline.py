@@ -308,7 +308,14 @@ def test_articles_have_every_number(cfg):
     assert [a["id"] for a in found] == ["closing", "bogey-teams"]
     for a in found:
         text = " ".join(a["body"])
-        assert "{" not in text and "\u2014" not in text and text.count("[chart]") == 1 and a["chart"]
+        assert "{" not in text and "\u2014" not in text and text.count("[chart]") == 1 and a["chart"] and a["author"]
+
+
+def test_series_that_leave_the_feed_are_hidden():
+    log = [{"fixture_id": i, "start": t, "p": p} for i, t, p in (("a", 50, 1), ("b", 300, 1), ("c", 200, 1), ("b", 250, 2))]
+    show = lambda listed: [(r["fixture_id"], r["p"]) for r in publish.still_on(log, 100, listed)]
+    assert show(None) == [("c", 1), ("b", 2)]                 # feed down: keep everything, latest version only
+    assert show({"b"}) == [("b", 2)] and show(set()) == []
 
 
 def test_win_chance_through_a_match(league, cfg):
