@@ -1,4 +1,5 @@
 title: Is closing out games a skill?
+author: Teshan Rezel
 summary: A little. About a quarter of the difference between teams is real, and the rest is luck.
 study: closing
 

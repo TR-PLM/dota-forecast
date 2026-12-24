@@ -1,4 +1,5 @@
 title: Do bogey teams exist?
+author: Teshan Rezel
 summary: There is no sign of them. Lopsided records between two teams turn up about as often as luck predicts.
 study: bogey
 
