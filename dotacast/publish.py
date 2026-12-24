@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import details, drafts, events, habits, scenarios, swings
+from . import conditions, details, drafts, events, habits, scenarios, swings
 from .backtest import calibration
 from .model import COLS
 
@@ -114,7 +114,7 @@ def scenario_data(store, fc, maps, seen, ids, people, cfg, now):
     heroes = dict(store.db.execute("SELECT id, localized_name FROM heroes"))
     s = scenarios.load_scenes(store, maps, fc.prior)
     out = {"live": scenarios.live_model(s) if len(s) else None, "league": None, "draft": None,
-           "familiarity": scenarios.familiarity(maps, seen, fc.prior)}
+           "familiarity": scenarios.familiarity(maps, seen, fc.prior), "conditions": conditions.build(store, maps, seen, s)}
     out["league"], books = scenarios.playbooks(s, now, cfg["publish"]["player_window_days"])
     recent = maps[maps.start_time > now - cfg["publish"]["player_window_days"] * DAY]
     took = dict(zip(s.match_id, s.events)) if len(s) else {}

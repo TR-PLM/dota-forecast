@@ -55,6 +55,8 @@ svg{display:block;width:100%;height:auto}svg text{fill:var(--ink2);font-size:13p
 @media (max-width:560px){svg text{font-size:20px}th,td{padding:8px 7px!important}th,.t{white-space:normal!important}dialog{padding:16px!important}dialog td{white-space:normal!important}}
 #wc text,.fig text{font-size:13px}[data-view=chart] .as-table,[data-view=table] .as-chart{display:none!important}
 .why{margin-top:8px}.why summary{cursor:pointer;font-weight:600;font-size:.94rem}.why p{margin:8px 0}.lean{display:grid;grid-template-columns:230px minmax(60px,1fr) 200px;gap:12px;align-items:center;font-size:.94rem;padding:3px 0}.lean i{position:relative;height:12px;background:linear-gradient(var(--ink2),var(--ink2)) center/1px 100% no-repeat}.lean b{position:absolute;top:1px;bottom:1px;background:var(--fav)}
+.paths{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 28px}.paths h4{margin:8px 0 4px;font-size:1rem}.paths ul{margin:0;padding-left:20px}.paths p{margin:6px 0}
+.climb{grid-template-columns:minmax(200px,2fr) minmax(60px,3fr) 52px}.climb span:last-child{text-align:right;font-weight:600}.verdict{margin:12px 0}.verdict b{font-size:1.7rem;margin-right:4px}.conds label{flex:1 1 240px;min-width:0}.conds select{width:100%}.aim button{background:var(--bg);border:1px solid var(--ink2);padding:7px 14px;cursor:pointer}.climb{margin-top:2px}.aim{display:flex;flex-wrap:wrap;gap:8px;align-self:end}
 @media (max-width:700px){.lean{grid-template-columns:1fr auto;gap:0 10px;padding:6px 0}.lean i{grid-row:2;grid-column:1/3}}
 .piece{max-width:68ch}.piece h3{margin-top:28px}.piece p{font-size:1.06rem;line-height:1.6}.story{font-size:1.06rem;line-height:1.6}
 .view{display:inline-flex;border:1px solid var(--ink2);margin:0 0 12px}.view button{background:var(--surface);border:0;padding:7px 16px;cursor:pointer;color:var(--ink2)}.view button[aria-pressed=true]{background:var(--fav);color:var(--fav-ink);font-weight:600}
@@ -116,11 +118,34 @@ function whyBlock(m){
   ${rows.map(([n,v])=>`<div class="lean"><span>${n}</span><i aria-hidden="true"><b style="${v>0?"right":"left"}:50%;width:${50*Math.abs(v)/top}%"></b></i><span>${Math.abs(v)<.05?"level":`${Math.abs(v).toFixed(1)} to ${esc(who(v))}`}</span></div>`).join("")}
   <p class="quiet">Team rating ${m.why.team.map(v=>v.toLocaleString("en-GB")).join(" v ")}. Average player rating ${m.why.players.map(v=>v.toLocaleString("en-GB")).join(" v ")}.${late?` ${esc(who(-late[1]))} have won more than their positions at 20 minutes deserved, by comparison. Most of that is luck, so the forecast marks them down. <a href="#articles/closing">Read why</a>`:""}</p></details>`;
 }
+// how teams starting at p did when a combination of conditions held: matches, win chance with its range, how often it happens
+function given(key,p){const c=D.scenarios.conditions?.cells[key];if(!c)return null;const z=Math.log(p/(1-p)),s=1.96*Math.sqrt(Math.max(0,c[3]+2*z*c[4]+z*z*c[5])),x=c[1]+c[2]*z;
+  return{n:c[0],p:sig(x),lo:sig(x-s),hi:sig(x+s),often:sig(c[6]+c[7]*z+c[8]*z*z)}}
+// the likeliest combination that reaches the target; whole-match gold is left out because it nearly is the result
+function recipe(p,target){let best=null;for(const key in D.scenarios.conditions.cells){const i=key.split("_").map(Number);if(i[2]>5||!i.some(Boolean))continue;const g=given(key,p);if(g.p>=target&&(!best||g.often>best.often))best={...g,i}}return best}
+const TERMS=[
+  v=>v===0?"Heroes they know at least as well as the opponents know theirs":`Heroes they have played ${v}+ more matches on than the opponents, per player`,
+  v=>v>0?`First big items at most ${v} minute later than usual`:v<0?`First big items at least ${-v} minute earlier than usual`:"First big items on time or earlier",
+  v=>`Never more than ${(v[1]*1000).toLocaleString("en-GB")} gold behind ${v[0]==="early"?`in the first ${D.scenarios.conditions.early} minutes`:"at any point"}`,
+  v=>v[0]==="under"?`Match over in under ${v[1]} minutes`:`Match longer than ${v[1]} minutes`];
+const SHORT=[v=>v===0?"Equal or better":`${v}+ more matches each`,v=>v>0?`Up to ${v} min late`:v<0?`${-v}+ min early`:"On time or early",
+  v=>`At most ${v[1]}k behind${v[0]==="early"?` by ${D.scenarios.conditions.early} min`:", ever"}`,v=>`${v[0]==="under"?"Under":"Over"} ${v[1]} min`];
+const levels=()=>{const C=D.scenarios.conditions;return[C.familiar,C.items,C.behind,C.length]};
+const terms=i=>i.map((k,j)=>k?TERMS[j](levels()[j][k]):"").filter(Boolean);
+const oneIn=x=>x>=.45?`${pct(x)} of matches`:`about 1 in ${(n=>n>20?Math.round(n/10)*10:Math.round(n))(1/x)} matches`;
+function pathBlock(m){
+  if(!D.scenarios.conditions)return"";
+  const one=(n,p)=>{const r=p<.9&&recipe(p,.9),f=given("2_0_0_0",p);
+    return`<div><h4>${esc(n)}, ${chance(p)} now</h4>${p>=.9?"<p>Already at 90% or more.</p>":r?`<ul>${terms(r.i).map(t=>`<li>${t}</li>`).join("")}</ul><p>Teams like this who managed all of it won <b>${chance(r.p)}</b>. It happens in ${oneIn(r.often)}.</p>`:"<p>No combination has reached 90% often enough to say.</p>"}
+    ${f&&p<.9?`<p class="quiet">Heroes they know better than the opponents (3 or more extra matches per player) ${f.p-p<.01?"make little difference by themselves":`take them to ${chance(f.p)} by themselves`}.</p>`:""}</div>`};
+  return`<details class="why"><summary>What would make it 90%</summary><div class="paths">${one(m.name_a,m.p_map)}${one(m.name_b,1-m.p_map)}</div>
+  <p class="quiet">For a single match, from how past matches went, allowing for the starting chance. Good timings and short matches are partly the result of playing well, so these are signs of a win, not guarantees. <a href="#matchup" data-pair="${esc(m.name_a)}|${esc(m.name_b)}">Set your own conditions</a></p></details>`;
+}
 function matchCard(m){
   return `<article class="match"><div class="sides"><span class="name">${esc(m.name_a)}</span><span class="name">${esc(m.name_b)}</span></div>
   ${river(m.p_a,m.p_draw,m.p_b,`${m.name_a} ${chance(m.p_a)}, ${m.name_b} ${chance(m.p_b)}`)}
   <div class="meta"><span>${clock(m.start)}</span><span>Best of ${m.best_of}</span><span>${esc(m.event)}</span>
-  ${m.p_draw?`<span>1-1 draw ${chance(m.p_draw)}</span>`:""}<span>Single match ${chance(m.p_map)} for ${esc(m.name_a)}</span></div>${whyBlock(m)}</article>`;
+  ${m.p_draw?`<span>1-1 draw ${chance(m.p_draw)}</span>`:""}<span>Single match ${chance(m.p_map)} for ${esc(m.name_a)}</span></div>${whyBlock(m)}${pathBlock(m)}</article>`;
 }
 function forecasts(el){
   let h=`<h2>Upcoming series</h2><p class="quiet">Chance of winning the series. Times are in your time zone.</p>`,d="";
@@ -168,6 +193,14 @@ function matchup(el){
   <div class="tools"><label>First team<select id="ma">${opts(0)}</select></label><label>Second team<select id="mb">${opts(1)}</select></label>
   <label>Format<select id="mn"><option value="1">Best of 1</option><option value="2">Best of 2</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option></select></label></div>
   <div id="mo" aria-live="polite"></div>
+  ${X.conditions?`<details class="step" open><summary>What has to go right</summary><p class="quiet">Choose what happens in a single match and see how often teams won from the same starting chance. Or start from a target, which picks the likeliest way to get there.</p>
+   <div class="tools"><label>Team<select id="cs"></select></label><div class="aim" role="group" aria-label="Start from a target">${[.8,.9,.95].map(t=>`<button type="button" data-aim="${t}">Reach ${pct(t)}</button>`).join("")}<button type="button" data-aim="0">Clear</button></div></div>
+   <div class="tools conds">${["Hero familiarity","Core item timings","Gold","Match length"].map((n,j)=>`<label>${n}<select id="c${j}">${levels()[j].map((v,k)=>`<option value="${k}">${k?SHORT[j](v):"Anything"}</option>`).join("")}</select></label>`).join("")}</div>
+   <div id="co" aria-live="polite"></div>
+   <details class="why"><summary>How this is worked out</summary><p class="quiet">From ${X.conditions.matches.toLocaleString("en-GB")} matches. Item timings are only recorded for ${X.conditions.with_items.toLocaleString("en-GB")} of them.</p>
+   <p class="quiet">Hero familiarity is the average number of earlier professional matches each player had on the hero they picked, counting at most ${X.conditions.cap}. Item timings compare the first item costing 2,000 gold or more with the usual time for that hero and item, averaged over the three richest heroes at 10 minutes.</p>
+   ${X.conditions.tested.length?`<p class="quiet">Check: targets were picked using older matches only, then tried on the newest 120 days. ${X.conditions.tested.map(t=>`For ${pct(t[0])}, the site said ${chance(t[2])} and teams won ${chance(t[3])} of ${t[1].toLocaleString("en-GB")}`).join(". ")}.</p>`:""}
+   <p class="quiet">These conditions describe matches that went well. They do not prove that hitting one causes the win. Gold “at any point” is close to the result itself, because most teams that lose fall behind.</p></details></details>`:""}
   ${L?`<details class="step"><summary>Add a point in the game</summary><div class="tools">
    <label>Minute<select id="gm"><option value="">Before the game</option>${L.map((m,i)=>`<option value="${i}">${m.minute} minutes</option>`).join("")}</select></label>
    <label class="wide"><span id="gll">Gold lead</span><input id="gl" type="range" min="-30" max="30" step="0.5" value="0"></label>
@@ -191,16 +224,30 @@ function matchup(el){
   const swaps=()=>{if(!T||!X.swap)return;const people=D.players.filter(p=>X.swap.players[p.id]).sort((x,y)=>x.name.localeCompare(y.name));
     $("#sw").innerHTML=["#ma","#mb"].map((s,k)=>{const five=T.lineups[+$(s).value],ids=new Set(five.map(p=>p[0]));return`<fieldset><legend>${esc(nm[M.ids[+$(s).value]])}</legend>${five.map((p,i)=>`<label>${esc(p[1])}<select data-w="${k}" data-i="${i}"><option value="">Plays</option><option value="new">New to pro play</option>${people.filter(q=>!ids.has(q.id)).map(q=>`<option value="${q.id}">${esc(q.name)}${q.team?` (${esc(q.team)})`:""}</option>`).join("")}</select></label>`).join("")}</fieldset>`}).join("");
     el.querySelectorAll("#sw select").forEach(s=>s.onchange=draw)};
-  const draw=()=>{const a=+$("#ma").value,b=+$("#mb").value,n=+$("#mn").value;
-    if(a===b){$("#mo").innerHTML="<p>Choose two different teams.</p>";return}
+  let start=null,known=null;
+  const paths=()=>{if(!X.conditions)return;const out=$("#co"),cs=$("#cs");if(!start){out.innerHTML="";return}
+    const side=+cs.value||0;cs.innerHTML=[0,1].map(k=>`<option value="${k}" ${k===side?"selected":""}>${esc(start.names[k])}</option>`).join("");
+    const p=side?1-start.p:start.p,i=[0,1,2,3].map(j=>+$("#c"+j).value),g=given(i.join("_"),p),steps=[["Before the match",p]];
+    const now=[0,0,0,0];i.forEach((k,j)=>{if(!k)return;now[j]=k;const s=given(now.join("_"),p);if(s)steps.push([TERMS[j](levels()[j][k]),s.p])});
+    const fam=known?`<p class="quiet">With the draft you entered, familiarity is ${known[side].toFixed(1)} for ${esc(start.names[side])} and ${known[1-side].toFixed(1)} for ${esc(start.names[1-side])}.</p>`:"";
+    out.innerHTML=!i.some(Boolean)?`<p>${esc(start.names[side])} start at ${chance(p)}. Choose a condition or a target.</p>${fam}`:!g?`<p>Too few past matches fit all of this. Loosen one of the conditions.</p>${fam}`:
+    `<p class="verdict"><b>${chance(g.p)}</b> for ${esc(start.names[side])} if all of this happens, ${g.p>=p?"up":"down"} from ${chance(p)}</p>
+    ${steps.map(([n,v],k)=>`<div class="lean climb"><span>${k>1?"and ":""}${k>1?n[0].toLowerCase()+n.slice(1):n}</span><i aria-hidden="true"><b style="left:0;width:${100*v}%"></b></i><span>${chance(v)}</span></div>`).join("")}
+    <p class="quiet">All of it happens in ${oneIn(g.often)} for a team starting here. ${g.n.toLocaleString("en-GB")} past results fit, from every starting chance, and the true figure is likely between ${chance(g.lo)} and ${chance(g.hi)}.</p>${fam}`};
+  if(X.conditions){["#cs","#c0","#c1","#c2","#c3"].forEach(s=>$(s).onchange=()=>{paths()});
+    el.querySelectorAll("[data-aim]").forEach(b=>b.onclick=()=>{if(!start)return;const t=+b.dataset.aim,p=+$("#cs").value?1-start.p:start.p,r=t&&p<t?recipe(p,t):null;[0,1,2,3].forEach(j=>$("#c"+j).value=r?r.i[j]:0);paths();
+      if(t&&!r)$("#co").insertAdjacentHTML("afterbegin",`<p>${p>=t?`Already at ${pct(t)} or more.`:`No combination has reached ${pct(t)} often enough from here.`}</p>`)})}
+  const draw=()=>{start=known=null;const a=+$("#ma").value,b=+$("#mb").value,n=+$("#mn").value;
+    if(a===b){$("#mo").innerHTML="<p>Choose two different teams.</p>";paths();return}
     const A=nm[M.ids[a]],B=nm[M.ids[b]],usual=M.p[a][b];let before=usual,notes=[],moved=0;
     if(T&&X.swap){const q=[{},{}];el.querySelectorAll("#sw select").forEach(s=>{if(s.value)q[+s.dataset.w][+s.dataset.i]=s.value});
       if(Object.keys(q[0]).length+Object.keys(q[1]).length){before=neutral(X.swap.z[a][b]+swapMove(a,b,q[0],q[1],X.swap.w),X.swap.b);if(X.swap.wd)moved=swapMove(a,b,q[0],q[1],X.swap.wd);
         notes.push(`The swap moved a match from ${chance(usual)} to ${chance(before)} for ${A}`)}}
-    let p0=before;
+    let p0=before;start={p:before,names:[A,B]};
     if(T){const h=[0,1].map(k=>[...el.querySelectorAll(`#dr select[data-s="${k}"]`)].map(s=>+s.value)),all=h.flat(),set=all.filter(Boolean);
       const dup=new Set(set).size!==set.length,full=set.length===10&&!dup;
       $("#dn").textContent=dup?"Each hero can only be picked once.":full?"All ten heroes are included in the odds.":`Pick all ten heroes to include the draft. ${set.length} of 10 chosen.`;
+      if(full&&X.conditions)known=h.map((five,k)=>five.reduce((s,x,i)=>s+Math.min(X.conditions.cap,(T.lineups[[a,b][k]][i][2][x]||[0])[0]),0)/5);
       if(full){p0=draftChance(a,b,h[0],h[1],moved);notes.push(`Draft moved the match from ${chance(before)} to ${chance(p0)} for ${A}`)}}
     let p=p0,m=null;
     if(L){m=L[$("#gm").value]||null;const lead=+$("#gl").value;$("#gll").textContent=`Gold lead: ${lead>0?"+":lead<0?"\u2212":""}${Math.abs(lead).toFixed(1)}k`;const sw=+$("#gt").value;$("#gtl").textContent=`Change in the last 5 minutes: ${sw>0?"+":sw<0?"\u2212":""}${Math.abs(sw).toFixed(1)}k`;
@@ -209,7 +256,7 @@ function matchup(el){
     // this map at p, any later maps at the usual pre-draft chance
     let x,d,y;if(n===2){const w=both(before),l=both(1-before);x=p*w/before;y=(1-p)*l/(1-before);d=1-x-y}else{const need=(n>>1)+1;x=p*race(before,need-1,need)+(1-p)*race(before,need,need-1);d=0;y=1-x}
     $("#mo").innerHTML=`<article class="match"><div class="sides"><span class="name">${esc(A)}</span><span class="name">${esc(B)}</span></div>${river(x,d,y,`${A} ${chance(x)}, ${B} ${chance(y)}`)}
-    <div class="meta">${n>1?`<span>Chance of the series${m||p0!==before?", taking this as match one":""}</span>`:"<span>Chance of the match</span>"}${d?`<span>1-1 draw ${chance(d)}</span>`:""}${notes.length?notes.map(t=>`<span>${esc(t)}</span>`).join(""):`<span>Single match ${chance(p)} for ${esc(A)}</span>`}</div></article>`};
+    <div class="meta">${n>1?`<span>Chance of the series${m||p0!==before?", taking this as match one":""}</span>`:"<span>Chance of the match</span>"}${d?`<span>1-1 draw ${chance(d)}</span>`:""}${notes.length?notes.map(t=>`<span>${esc(t)}</span>`).join(""):`<span>Single match ${chance(p)} for ${esc(A)}</span>`}</div></article>`;paths()};
   ["#ma","#mb"].forEach(s=>$(s).onchange=()=>{swaps();drafts();draw()});$("#mn").onchange=draw;
   if(L)["#gm","#gl","#gt","#gr","#gs"].forEach(s=>$(s).oninput=draw);
   swaps();drafts();draw();
@@ -739,6 +786,7 @@ async function start(){
   $("#nav").onkeydown=e=>{const i=TABS.findIndex(t=>$("#tab-"+t[0]).tabIndex===0),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const t=TABS[(i+d+TABS.length)%TABS.length][0];go(t,true);$("#tab-"+t).focus()}};
   $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="tournament_heroes.csv">tournament heroes</a>, <a href="tournament_players.csv">tournament players</a>, <a href="draft_priority.csv">hero priority</a>, <a href="forecasts.csv">every forecast</a>.`;
   go(location.hash.slice(1));
+  addEventListener("click",e=>{const l=e.target.closest("[data-pair]");if(!l)return;l.dataset.pair.split("|").forEach((n,k)=>{const s=$(k?"#mb":"#ma"),o=[...s.options].find(o=>o.text===n);if(o)s.value=o.value});$("#ma").onchange();$("[data-aim='0.9']").click()});
   addEventListener("hashchange",()=>{go(location.hash.slice(1));scrollTo(0,0)});
 }
 start();
