@@ -44,6 +44,8 @@ To view `public/`, run `python -m http.server -d public`.
 | Predict | `model.py` | Logistic regression on ratings plus those signals. A second version uses the draft. Boosted trees run beside it as a challenger |
 | Explore | `scenarios.py` | In-game odds by minute, gold breakpoints, team playbooks and hero familiarity |
 | Replay | `swings.py` | Win chance through every match, deserved wins, closing and comebacks |
+| Explain | `forecast.py` | `reasons()` splits each forecast into points for ratings, form, past meetings and so on |
+| Research | `research.py` | The studies behind the articles. Run by hand, not by the daily job |
 | Test | `backtest.py` | Retrains every 30 days, scores the next 30, compares with a coin flip and plain Elo |
 | Record | `forecast.py` | Appends to `predictions/log.csv`, never edits. Each run commits it before the site is deployed |
 | Publish | `publish.py`, `site.html` | Static site and CSV files. Refuses to publish stale or implausible data |
@@ -76,3 +78,9 @@ Features are fixed before a series starts, and a result counts only once its mat
 ## Data terms
 
 Check OpenDota's and PandaScore's current terms before earning money from this, and especially before anything related to betting.
+
+## Articles
+
+Each article is a text file in `data/articles`. Every number in it is a `{name}` filled in from `reports/research.json`, which
+`python -m dotacast research` writes. The daily job does not rerun the studies. If you rerun them, read the articles again
+before publishing, because the words do not change with the numbers.
