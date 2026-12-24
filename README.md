@@ -43,6 +43,7 @@ To view `public/`, run `python -m http.server -d public`.
 | Habits | `habits.py` | Player form, stand-ins, consistency, upsets and playing styles |
 | Predict | `model.py` | Logistic regression on ratings plus those signals. A second version uses the draft. Boosted trees run beside it as a challenger |
 | Explore | `scenarios.py` | In-game odds by minute, gold breakpoints, team playbooks and hero familiarity |
+| Conditions | `conditions.py` | What a team's chance becomes when hero familiarity, item timings, gold and match length go its way, and the easiest route to 80%, 90% or 95% |
 | Replay | `swings.py` | Win chance through every match, deserved wins, closing and comebacks |
 | Explain | `forecast.py` | `reasons()` splits each forecast into points for ratings, form, past meetings and so on |
 | Research | `research.py` | The studies behind the articles. Run by hand, not by the daily job |
