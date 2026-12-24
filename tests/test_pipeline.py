@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from dotacast import backtest, config, demo, details, drafts, events, fixtures, forecast, habits, ingest, publish, scenarios, signals, swings
+from dotacast import backtest, conditions, config, demo, details, drafts, events, fixtures, forecast, habits, ingest, publish, scenarios, signals, swings
 from dotacast.model import fit, predict_map, series, usable
 from dotacast.opendota import OpenDota, QueryTimeout, QuotaExhausted
 from dotacast.ratings import FEATURES, Ratings, replay
@@ -343,6 +343,30 @@ def test_win_chance_through_a_match(league, cfg):
     assert sum(v[2] for v in luck.values()) == pytest.approx(n, abs=2)
     c = swings.crossings(s, chances)
     assert sum(r[3] == "closed" for r in c) == sum(r[3] == "rescued" for r in c)
+
+
+def test_conditions_count_only_what_was_known_and_recover_real_rates():
+    import pandas as pd
+    m = pd.DataFrame([dict(match_id=i, start_time=i) for i in (1, 2, 3)])
+    five = lambda k, h: {k + i: h + i for i in range(5)}
+    k = conditions.familiarity(m, {1: {"r": five(10, 1), "d": five(20, 6)}, 2: {"r": five(10, 1), "d": five(20, 1)}, 3: {"r": five(20, 1), "d": five(10, 6)}})
+    assert k[1] == (0, 0) and k[2] == (1, 0) and k[3] == (1, 0)                       # a match never counts toward itself
+    gold = [0, -1200, -400] + [500] * 27 + [-6000] + [9000] * 5                       # one dip early, a bigger one late
+    s = pd.DataFrame([dict(match_id=1, start_time=0, gold=gold, duration=2100, radiant_win=1, prior=.6)])
+    a, b = conditions.table(s, {1: (8, 3)}, {(1, True): -2}, warm=0).itertuples(index=False)
+    assert (a.won, a.known, a.late, a.early, a.all, a.length) == (1, 5, -2, 1.2, 6, 35) and (b.won, b.known, b.early, b.all) == (0, -5, .5, 9)
+    # made-up results where staying close early is worth a known amount
+    r = np.random.default_rng(1)
+    n = 30000
+    z, near = r.normal(0, .8, n), r.random(n) < .4
+    t = pd.DataFrame(dict(id=range(n), t=np.sort(r.random(n)) * 400 * 86400, z=z, p=1 / (1 + np.exp(-z)), known=0.0, late=np.nan, early=np.where(near, .1, 9), all=9.0, length=33.0))
+    t["won"] = (r.random(n) < 1 / (1 + np.exp(-(z + np.where(near, 1.5, -1))))).astype(int)
+    cells = conditions.fit(t)
+    w, margin, often = conditions.chance(cells["0_0_5_0"], .5)
+    assert w == pytest.approx(1 / (1 + np.exp(-1.5)), abs=.02) and often == pytest.approx(.4, abs=.02) and 0 < margin < .15
+    assert conditions.chance(cells["0_0_0_0"], .5)[2] > .99 and "0_1_0_0" not in cells and "0_0_0_5" not in cells
+    assert conditions.recipe(cells, .5, .75)[0] == "0_0_1_0" and conditions.recipe(cells, .5, .97) is None
+    assert all(abs(said - won) < .04 for _, _, said, won in conditions.tested(t))
 
 
 def test_fights_add_up():
