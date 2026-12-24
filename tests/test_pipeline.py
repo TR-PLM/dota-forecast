@@ -293,6 +293,24 @@ def test_scenarios(league, cfg):
     assert sum(x[0] for x in book["length"]) == book["maps"]
 
 
+def test_reasons_add_up_to_the_forecast(league, cfg):
+    _, maps, lineups, _, seen = league
+    fc = forecast.Forecaster(maps, lineups, cfg, seen)
+    assert sorted(sum(forecast.REASONS.values(), [])) == sorted(fc.cols)          # nothing left out or counted twice
+    a, b = [t for t in fc.ratings.teams if fc.ready(t)][:2]
+    x, y = fc.reasons(a, b)["points"], fc.reasons(b, a)["points"]
+    assert 50 + sum(x.values()) == pytest.approx(100 * fc.map_p(a, b), abs=.4)
+    assert all(x[k] == pytest.approx(-y[k], abs=.11) for k in x)
+
+
+def test_articles_have_every_number(cfg):
+    found = publish.articles(cfg)
+    assert [a["id"] for a in found] == ["closing", "bogey-teams"]
+    for a in found:
+        text = " ".join(a["body"])
+        assert "{" not in text and "\u2014" not in text and text.count("[chart]") == 1 and a["chart"]
+
+
 def test_win_chance_through_a_match(league, cfg):
     st, maps, lineups, _, seen = league
     fc = forecast.Forecaster(maps, lineups, cfg, seen)
