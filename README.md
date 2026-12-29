@@ -59,6 +59,7 @@ Features are fixed before a series starts, and a result counts only once its mat
 - **Player ratings:** five players who always play together get identical rating changes. Impact, which compares a player with peers at the same farm rank, patch and result, is the better way to separate them.
 - **Farm rank** is net worth order inside the team, not the announced position.
 - **Series odds** treat matches as independent, except in a best of two. There, teams share a level on the day (`DAY_SPREAD` in `model.py`), because 1-1 draws were forecast 45% of the time and happened 33%. The change moves the forecast to about 41%, so draws may still be a little overstated. Updating the odds after match 1 of a longer series was tested and gave no clear gain.
+- **Visits:** counted by GoatCounter on the published site only. If you copy this project, change the address in `visits()` in `site.html`.
 - **Replay data:** timings, wards, stacks and 10-minute numbers exist only for matches whose replay OpenDota has parsed. Unparsed matches are left out of those averages, not counted as zero.
 - **Item timings** are the first shop purchase. An Aghanim's Shard gained another way has no purchase time.
 - **Item win rates are descriptive.** Teams that are ahead buy faster. The fast versus slow comparison allows for the gold lead at 10 minutes, which reduces that bias but does not remove it.
