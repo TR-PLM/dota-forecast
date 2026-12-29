@@ -766,6 +766,19 @@ function liveTest(){
   return`<h3>In-game odds</h3><p class="quiet">Tested on the latest 150 days, trained only on earlier matches. Log loss, lower is better.</p>${block("In-game test",`<table><tr><th class="t">Minute</th><th>Matches</th><th>Gold lead only</th><th>Full state</th><th>Leader called right</th></tr>${t.map(x=>`<tr><td class="t">${x.minute}</td><td>${x.n}</td><td>${x.lead_only.log_loss.toFixed(3)}</td><td>${x.state.log_loss.toFixed(3)}</td><td>${pct(x.state.accuracy)}</td></tr>`).join("")}</table>`)}`;
 }
 const TABS=[["forecasts","Forecasts",forecasts],["matchup","Scenarios",matchup],["drafts","Draft",draftTab],["simulator","Simulator",simulator],["teams","Teams",teams],["players","Players",players],["heroes","Heroes",heroes],["events","Tournaments",tournaments],["matches","Matches",matchesTab],["articles","Articles",articlesTab],["record","Track record",track]];
+// Visits: one count per page load, plus one event the first time each tab or article is opened. Copies of the site elsewhere are not counted.
+const COUNTED=new Set(),WAITING=[];
+function visits(){
+  if(location.hostname!=="tr-plm.github.io")return;
+  window.goatcounter={path:"/"};
+  const s=document.createElement("script");s.async=true;s.dataset.goatcounter="https://dota-forecast.goatcounter.com/count";s.src="https://gc.zgo.at/count.js";
+  s.onload=()=>WAITING.splice(0).forEach(sendOpened);document.head.append(s);
+}
+const sendOpened=name=>window.goatcounter.count({path:name.toLowerCase().replaceAll(" ","-"),title:name,event:true});
+function opened(name){
+  if(location.hostname!=="tr-plm.github.io"||COUNTED.has(name))return;COUNTED.add(name);
+  window.goatcounter?.count?sendOpened(name):WAITING.push(name);
+}
 function go(id,push){
   const[tab,part]=id.split("/");id=tab;
   if(!TABS.some(t=>t[0]===id))id="forecasts";
@@ -773,6 +786,7 @@ function go(id,push){
   if(id==="events"&&!EV)tournaments($("#events"));
   if(id==="matches"&&!$("#matches").innerHTML)matchesTab($("#matches"));
   if(id==="articles")openArticle(part);
+  opened(part&&id==="articles"?`Article ${part}`:`Tab ${TABS.find(t=>t[0]===id)[1]}`);
   if(push)try{history.replaceState(null,"","#"+id)}catch{}
 }
 async function start(){
@@ -784,11 +798,12 @@ async function start(){
   $("#main").innerHTML=TABS.map(([i])=>`<section role="tabpanel" id="${i}" aria-labelledby="tab-${i}"></section>`).join("");
   for(const[i,,f]of TABS){if(i!=="events"&&i!=="matches")f($("#"+i));$("#tab-"+i).onclick=()=>go(i,true)}
   $("#nav").onkeydown=e=>{const i=TABS.findIndex(t=>$("#tab-"+t[0]).tabIndex===0),d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const t=TABS[(i+d+TABS.length)%TABS.length][0];go(t,true);$("#tab-"+t).focus()}};
-  $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="tournament_heroes.csv">tournament heroes</a>, <a href="tournament_players.csv">tournament players</a>, <a href="draft_priority.csv">hero priority</a>, <a href="forecasts.csv">every forecast</a>.`;
+  $("#foot").innerHTML=D.demo?"Demo data. No real teams, players or matches.":`Match data from <a href="https://www.opendota.com">OpenDota</a>. Fixtures from <a href="https://pandascore.co">PandaScore</a>. Dota 2 is a trademark of Valve; this site is not affiliated with Valve. Forecasts are statistical estimates, not betting advice. Visits are counted with <a href="https://www.goatcounter.com">GoatCounter</a>, without cookies. Download: <a href="teams.csv">teams</a>, <a href="players.csv">players</a>, <a href="item_timings.csv">item timings</a>, <a href="tournament_heroes.csv">tournament heroes</a>, <a href="tournament_players.csv">tournament players</a>, <a href="draft_priority.csv">hero priority</a>, <a href="forecasts.csv">every forecast</a>.`;
   go(location.hash.slice(1));
   addEventListener("click",e=>{const l=e.target.closest("[data-pair]");if(!l)return;l.dataset.pair.split("|").forEach((n,k)=>{const s=$(k?"#mb":"#ma"),o=[...s.options].find(o=>o.text===n);if(o)s.value=o.value});$("#ma").onchange();$("[data-aim='0.9']").click()});
   addEventListener("hashchange",()=>{go(location.hash.slice(1));scrollTo(0,0)});
 }
+visits();
 start();
 </script>
 </body>
